@@ -230,7 +230,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
         ui.painter().text(heading, Align2::LEFT_CENTER, "More", t.semibold(15.0), t.text);
         let sub = match &note {
             Some(n) => n.clone(),
-            None => format!("Faces that look like {shown_name}. Click to confirm one, ↑ for all above, or × to hide."),
+            None => format!("Faces that look like {shown_name}. Click ✓︎ to confirm one, ↑ for all above, or × to hide."),
         };
         ui.painter().text(pos2(area.left() + PAD, area.top() + more_top + 36.0), Align2::LEFT_CENTER, sub, t.font(12.0), t.text_dim);
         if !recognising {
@@ -254,6 +254,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
                 let min = area.min + vec2(PAD + col as f32 * (edge + super::people::TILE_GAP), grid_top + row as f32 * row_h);
                 let above_count = more.iter().filter(|candidate| candidate.score >= f.score).count();
                 match tile(app, ui, Rect::from_min_size(min, vec2(edge, edge)), f, ppp, true, &shown_name, above_count) {
+                    Hit::Open => hit = Some((Hit::Open, (*f).clone())),
                     Hit::Confirm => hit = Some((Hit::Confirm, (*f).clone())),
                     Hit::ConfirmAbove => hit = Some((Hit::ConfirmAbove, (*f).clone())),
                     Hit::Dismiss => hit = Some((Hit::Dismiss, (*f).clone())),
@@ -297,12 +298,17 @@ fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect, f: &Face, ppp: f32,
     // the × is added after the tile, so it wins where they overlap
     let x_rect = Rect::from_min_size(pos2(r.right() - 24.0, r.top() + 4.0), vec2(20.0, 20.0));
     let x_resp = more.then(|| ui.interact(x_rect, egui::Id::new(("more-face-x", f.photo, f.index)), Sense::click()));
+    let confirm_rect = Rect::from_min_size(pos2(r.right() - 24.0, r.bottom() - 24.0), vec2(20.0, 20.0));
+    let confirm_resp = more.then(|| ui.interact(confirm_rect, egui::Id::new(("more-face-confirm", f.photo, f.index)), Sense::click()));
     let above_rect = Rect::from_min_size(pos2(r.left() + 4.0, r.top() + 4.0), vec2(24.0, 20.0));
     let above_resp = more.then(|| ui.interact(above_rect, egui::Id::new(("more-face-above", f.photo, f.index)), Sense::click()));
     if more {
         register(ui.ctx(), format!("more-face-above:{}:{}", f.photo, f.index), above_rect);
     }
-    let hovered = resp.hovered() || x_resp.as_ref().is_some_and(|x| x.hovered()) || above_resp.as_ref().is_some_and(|x| x.hovered());
+    let hovered = resp.hovered()
+        || x_resp.as_ref().is_some_and(|x| x.hovered())
+        || confirm_resp.as_ref().is_some_and(|x| x.hovered())
+        || above_resp.as_ref().is_some_and(|x| x.hovered());
     let p = ui.painter();
     p.rect_filled(r, 3.0, t.canvas);
     if let Some(job) = app.session.face_job(lightcraft_catalog::PhotoId(f.photo), f.rect, (r.width() * ppp).ceil() as usize)
@@ -316,7 +322,7 @@ fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect, f: &Face, ppp: f32,
     let mut hit = Hit::Nothing;
     if more && hovered {
         // a check at the bottom right says a click confirms; × hides and ↑ names all above this score
-        let badge = Rect::from_min_size(pos2(r.right() - 28.0, r.bottom() - 28.0), vec2(24.0, 24.0));
+        let badge = Rect::from_min_size(pos2(r.right() - 24.0, r.bottom() - 24.0), vec2(20.0, 20.0));
         p.circle_filled(badge.center(), 12.0, Color32::from_rgba_unmultiplied(30, 30, 30, 220));
         let c = badge.center();
         let check = [pos2(c.x - 5.0, c.y), pos2(c.x - 1.5, c.y + 4.0), pos2(c.x + 5.5, c.y - 4.0)];
@@ -345,8 +351,10 @@ fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect, f: &Face, ppp: f32,
             hit = Hit::Dismiss;
         } else if above_resp.as_ref().is_some_and(|x| x.clicked()) {
             hit = Hit::ConfirmAbove;
-        } else if resp.clicked() {
+        } else if confirm_resp.as_ref().is_some_and(|x| x.clicked()) {
             hit = Hit::Confirm;
+        } else if resp.clicked() {
+            hit = Hit::Open;
         }
     } else {
         let _ = resp.clone().on_hover_text(format!("{name} — click to open this photo"));
