@@ -130,9 +130,11 @@ pub(crate) fn handle_bulk_key(app: &mut LightcraftApp, ctx: &egui::Context) -> b
         })
         .or_else(|| {
             page.more.iter().filter(|f| !app.ui.dismissed_faces.contains(&(f.photo, f.index))).find(|f| {
+                // the tile or any of its badges
                 ctx.memory(|m| {
-                    m.has_focus(egui::Id::unique(("more-face", f.photo, f.index)))
-                        || m.has_focus(egui::Id::unique(("more-face-above", f.photo, f.index)))
+                    ["more-face", "more-face-confirm", "more-face-above", "more-face-x"]
+                        .iter()
+                        .any(|salt| m.has_focus(egui::Id::unique((*salt, f.photo, f.index))))
                 })
             })
         });
@@ -319,8 +321,8 @@ struct TileSpec<'a> {
     above_count: usize,
 }
 
-/// One face tile. A confirmed one opens its photo when clicked; a "More" one is confirmed when clicked, and has a × that
-/// hides it.
+/// One face tile; a click (or Return) opens its photo. A "More" one also has, on hover or keyboard focus, ✓ to confirm it,
+/// ✓✓ to confirm it and every one before it, and × to hide it, each a button of its own that Tab reaches after the tile.
 fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, spec: &TileSpec) -> Hit {
     let TileSpec { r, f, ppp, more, name, above_count } = *spec;
     let t = Tokens::get(ui.ctx());
@@ -328,22 +330,32 @@ fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, spec: &TileSpec) -> Hit {
     let resp = ui.interact(r, egui::Id::unique((salt, f.photo, f.index)), Sense::click());
     crate::widgets::announce(&resp, name.to_string());
     register(ui, format!("{salt}:{}:{}", f.photo, f.index), r);
-    // the × is added after the tile, so it wins where they overlap
-    let x_rect = Rect::from_min_size(pos2(r.right() - 24.0, r.top() + 4.0), vec2(20.0, 20.0));
-    let x_resp = more.then(|| ui.interact(x_rect, egui::Id::unique(("more-face-x", f.photo, f.index)), Sense::click()));
+    // the badges are added after the tile, so they win where they overlap; in this order Tab reaches them after the
+    // tile: ✓, ✓✓, ×. The two that name faces sit together at the top left, where the unnamed faces show their check,
+    // ✓✓ just below ✓; × hides, apart in the other top corner
     let confirm_rect = Rect::from_min_size(pos2(r.left() + 4.0, r.top() + 4.0), vec2(20.0, 20.0));
-    let confirm_resp = more.then(|| ui.interact(confirm_rect, egui::Id::unique(("more-face-confirm", f.photo, f.index)), Sense::click()));
-    // the two that name faces sit together at the top left, where the unnamed faces show their check, ✓✓ just
-    // below ✓; × hides, apart in the other top corner
     let above_rect = confirm_rect.translate(vec2(0.0, 24.0));
-    let above_resp = more.then(|| ui.interact(above_rect, egui::Id::unique(("more-face-above", f.photo, f.index)), Sense::click()));
-    if more {
-        register(ui, format!("more-face-above:{}:{}", f.photo, f.index), above_rect);
-    }
-    let hovered = resp.hovered()
-        || x_resp.as_ref().is_some_and(|x| x.hovered())
-        || confirm_resp.as_ref().is_some_and(|x| x.hovered())
-        || above_resp.as_ref().is_some_and(|x| x.hovered());
+    let x_rect = Rect::from_min_size(pos2(r.right() - 24.0, r.top() + 4.0), vec2(20.0, 20.0));
+    let badge = |ui: &mut egui::Ui, rect: Rect, salt: &str, label: String| {
+        let b = ui.interact(rect, egui::Id::unique((salt, f.photo, f.index)), Sense::click());
+        crate::widgets::announce(&b, label);
+        register(ui, format!("{salt}:{}:{}", f.photo, f.index), rect);
+        b
+    };
+    let confirm_resp = more.then(|| badge(ui, confirm_rect, "more-face-confirm", crate::i18n::tr_format!("Confirm as {name}", name = name)));
+    let above_resp = more.then(|| {
+        badge(
+            ui,
+            above_rect,
+            "more-face-above",
+            crate::i18n::tr_format!("Confirm this and all before it as {name} ({count} faces)", name = name, count = above_count),
+        )
+    });
+    let x_resp = more.then(|| badge(ui, x_rect, "more-face-x", crate::i18n::tr("Hide this suggestion").to_string()));
+    let badges = [&confirm_resp, &above_resp, &x_resp];
+    let hovered = resp.hovered() || badges.iter().any(|b| b.as_ref().is_some_and(|b| b.hovered()));
+    // the badges show for the keyboard too: while the tile or one of them has the focus
+    let focused = resp.has_focus() || badges.iter().any(|b| b.as_ref().is_some_and(|b| b.has_focus()));
     let p = ui.painter();
     p.rect_filled(r, 3.0, t.canvas);
     if let Some(job) = app.session.face_job(lightcraft_catalog::PhotoId(f.photo), f.rect, (r.width() * ppp).ceil() as usize)
@@ -351,11 +363,11 @@ fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, spec: &TileSpec) -> Hit {
     {
         p.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
-    if hovered {
+    if hovered || focused {
         p.rect_stroke(r, 3.0, Stroke::new(1.5, Color32::WHITE), StrokeKind::Outside);
     }
     let mut hit = Hit::Nothing;
-    if more && hovered {
+    if more && (hovered || focused) {
         // three badges of one size, each drawn over the spot it answers to: ✓ (top left) confirms, ✓✓ (below it)
         // names all at or above this score and × (top right) hides
         let backing = Color32::from_rgba_unmultiplied(30, 30, 30, 220);
@@ -377,6 +389,12 @@ fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, spec: &TileSpec) -> Hit {
             let tick = [pos2(ac.x + dx - 4.0, ac.y), pos2(ac.x + dx - 1.2, ac.y + 3.0), pos2(ac.x + dx + 4.0, ac.y - 3.0)];
             p.line_segment([tick[0], tick[1]], stroke);
             p.line_segment([tick[1], tick[2]], stroke);
+        }
+        // the badge with the keyboard focus is ringed
+        for (b, rect) in [(&confirm_resp, confirm_rect), (&above_resp, above_rect), (&x_resp, x_rect)] {
+            if b.as_ref().is_some_and(|b| b.has_focus()) {
+                crate::widgets::focus_ring(p, rect.expand(2.0), &t);
+            }
         }
     }
     if more {

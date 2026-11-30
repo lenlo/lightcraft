@@ -327,7 +327,9 @@ In **People**, a click on a person opens their page: **only cropped faces**, nev
 with their name (a click opens that photo), then **More**: the unnamed faces that look like them, most alike first. Click one
 to open its photo in the loupe, among the photos of its own folder (Escape comes back here, also after stepping to other
 photos). On a suggestion under the pointer, `✓` at the top left confirms it (that names the face, as one undo step,
-and it moves up into their faces), and × at the top right hides it for this session.
+and it moves up into their faces), and × at the top right hides it for this session. By keyboard, Return on a focused
+suggestion opens it, and Tab moves on to its `✓`, `✓✓` and × in turn (they show while the suggestion or one of them has
+the focus).
 The `✓✓` control, below `✓`, confirms that face and every currently shown, non-hidden suggestion before it, that is
 with an equal or higher similarity score. Its tooltip names the person and shows the number of faces before you act.
 Hover a suggestion or focus it with the keyboard and press `A` for the same action. The batch is one undo step;

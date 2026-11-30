@@ -1092,6 +1092,66 @@ fn person_more_confirms_all_above_with_one_undo_step() {
     assert_eq!(h.app.session.undo.len(), undo + 1, "A outside the person page cannot name more faces");
 }
 
+/// A suggested face can be confirmed by keyboard alone: from the focused tile, Tab reaches ✓, then ✓✓, then ×, and
+/// Return on ✓ names that face (only it) in one undo step.
+#[test]
+fn a_suggested_face_is_confirmed_by_keyboard() {
+    use lightcraft_catalog::Op;
+    let mut h = demo([1400.0, 900.0]);
+    let t = Duration::from_secs(10);
+    let ids: Vec<_> = h.app.session.catalog.photos().map(|p| p.id).take(3).collect();
+    let region = |name: Option<&str>| lightcraft_meta::Region {
+        rect: lightcraft_geom::Rect { x0: 0.25, y0: 0.2, x1: 0.55, y1: 0.6 },
+        kind: lightcraft_meta::RegionKind::Face,
+        name: name.map(str::to_string),
+        description: None,
+    };
+    for (id, name) in ids.iter().zip([Some("Jane Doe"), None, None]) {
+        let mut meta = h.app.session.catalog.photo(*id).unwrap().meta.clone();
+        meta.regions = vec![region(name)];
+        h.app.session.commit("setup", Op::SetMeta { id: *id, meta: Box::new(meta) }).unwrap();
+    }
+    h.request("engine.execute", json!({"command": "view.person", "params": {"name": "Jane Doe"}}), t);
+    h.settle(SETTLE);
+    let page = crate::panels::person::PersonPage {
+        name: "Jane Doe".into(),
+        total: 1,
+        confirmed: vec![crate::panels::person::Face { photo: ids[0].0, index: 0, rect: region(None).rect, score: 0.0 }],
+        more: ids[1..3]
+            .iter()
+            .zip([0.9, 0.8])
+            .map(|(id, score)| crate::panels::person::Face { photo: id.0, index: 0, rect: region(None).rect, score })
+            .collect(),
+        ready: true,
+        pending: 0,
+    };
+    let set_page = |h: &mut Headless| {
+        h.app.caches.person_page = Some(("Jane Doe".into(), h.app.session.catalog.revision, h.app.caches.faces_indexed, 0.0, Arc::new(page.clone())));
+        h.step();
+    };
+    set_page(&mut h);
+    let photo = ids[2].0;
+    let id = |salt: &str| egui::Id::unique((salt, photo, 0_usize));
+    h.view.ctx.memory_mut(|m| m.request_focus(id("more-face")));
+    set_page(&mut h);
+    for salt in ["more-face-confirm", "more-face-above", "more-face-x"] {
+        h.request("ui.key", json!({"key": "tab"}), t);
+        set_page(&mut h);
+        assert!(h.view.ctx.memory(|m| m.has_focus(id(salt))), "Tab reaches {salt} next");
+    }
+    // back to ✓, and Return confirms this face only
+    h.view.ctx.memory_mut(|m| m.request_focus(id("more-face-confirm")));
+    set_page(&mut h);
+    let undo = h.app.session.undo.len();
+    h.request("ui.key", json!({"key": "enter"}), t);
+    set_page(&mut h);
+    let name = |h: &Headless, i: usize| h.app.session.catalog.photo(ids[i]).unwrap().meta.regions[0].name.clone();
+    assert_eq!(name(&h, 2).as_deref(), Some("Jane Doe"), "Return on ✓ names the face");
+    assert_eq!(name(&h, 1), None, "and no other");
+    assert_eq!(h.app.session.undo.len(), undo + 1);
+    assert_eq!(h.app.ui.view, crate::state::ViewMode::People, "confirming doesn't open the photo");
+}
+
 /// The People view lists the unnamed faces below the named people: select some (a click each, or all), type a name,
 /// press Enter, and they are all named at once, in one undo step; the new person appears among the named.
 #[test]
