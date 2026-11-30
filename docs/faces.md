@@ -325,8 +325,10 @@ by its own box.
 
 In **People**, a click on a person opens their page: **only cropped faces**, never whole photos. First the faces named
 with their name (a click opens that photo), then **More**: the unnamed faces that look like them, most alike first. Click one
-to confirm it (that names the face, as one undo step, and it moves up into their faces), or × to hide it for this session.
-The `↑` control at the top left of a suggested face confirms that face and every currently shown, non-hidden suggestion
+to open its photo in the loupe, among the photos of its own folder (Escape comes back here, also after stepping to other
+photos). On a suggestion under the pointer, `✓` at the top left confirms it (that names the face, as one undo step,
+and it moves up into their faces), and × at the top right hides it for this session.
+The `✓✓` control, below `✓`, confirms that face and every currently shown, non-hidden suggestion before it, that is
 with an equal or higher similarity score. Its tooltip names the person and shows the number of faces before you act.
 Hover a suggestion or focus it with the keyboard and press `A` for the same action. The batch is one undo step;
 suggestions below that score, previously confirmed faces and hidden suggestions stay as they were. Nothing is named

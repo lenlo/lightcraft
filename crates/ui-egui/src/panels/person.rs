@@ -82,6 +82,8 @@ fn page_for(app: &mut LightcraftApp, name: &str, now: f64) -> Arc<PersonPage> {
 enum Hit {
     Nothing,
     Open,
+    /// a suggested face opened: the loupe shows it in its own folder, not among the person's photos
+    OpenMore,
     Confirm,
     ConfirmAbove,
     Dismiss,
@@ -233,7 +235,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
         ui.painter().text(heading, Align2::LEFT_CENTER, "More", t.semibold(15.0), t.text);
         let sub = match &note {
             Some(n) => n.clone(),
-            None => format!("Faces that look like {shown_name}. Click ✓︎ to confirm one, ↑ for all above, or × to hide."),
+            None => format!("Faces that look like {shown_name}. Click ✓ to confirm one, ✓✓ for it and all before it, or × to hide."),
         };
         ui.painter().text(pos2(area.left() + PAD, area.top() + more_top + 36.0), Align2::LEFT_CENTER, sub, t.font(12.0), t.text_dim);
         if !recognising {
@@ -257,7 +259,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
                 let min = area.min + vec2(PAD + col as f32 * (edge + super::people::TILE_GAP), grid_top + row as f32 * row_h);
                 let above_count = more.iter().filter(|candidate| candidate.score >= f.score).count();
                 match tile(app, ui, &TileSpec { r: Rect::from_min_size(min, vec2(edge, edge)), f, ppp, more: true, name: &shown_name, above_count }) {
-                    Hit::Open => hit = Some((Hit::Open, (*f).clone())),
+                    Hit::Open => hit = Some((Hit::OpenMore, (*f).clone())),
                     Hit::Confirm => hit = Some((Hit::Confirm, (*f).clone())),
                     Hit::ConfirmAbove => hit = Some((Hit::ConfirmAbove, (*f).clone())),
                     Hit::Dismiss => hit = Some((Hit::Dismiss, (*f).clone())),
@@ -270,7 +272,19 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
     });
     if let Some((what, f)) = hit {
         match what {
-            Hit::Open => {
+            Hit::Open | Hit::OpenMore => {
+                // the loupe's neighbours are not the folder or album shown last: a suggested face shows in its own
+                // folder, as Show in Folders does; one of the person's in their photos
+                let _ = app.run("library.clearFilter", json!({}));
+                if matches!(what, Hit::OpenMore) {
+                    if app.run("app.showInFolders", json!({"id": f.photo})).is_err() {
+                        // no folder to show (a demo scene, a photo on the startup disk's root): the whole library
+                        let _ = app.run("library.source", json!({"kind": "all"}));
+                    }
+                } else {
+                    let _ = app.run("library.source", json!({"kind": "all"}));
+                    let _ = app.run("library.filter", json!({"person": shown_name}));
+                }
                 let _ = app.run("library.select", json!({"ids": [f.photo], "active": f.photo}));
                 let _ = app.run("view.detail", json!({}));
                 // Escape comes back to this page; the People button to everyone, with this person next to its title
@@ -317,9 +331,11 @@ fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, spec: &TileSpec) -> Hit {
     // the × is added after the tile, so it wins where they overlap
     let x_rect = Rect::from_min_size(pos2(r.right() - 24.0, r.top() + 4.0), vec2(20.0, 20.0));
     let x_resp = more.then(|| ui.interact(x_rect, egui::Id::unique(("more-face-x", f.photo, f.index)), Sense::click()));
-    let confirm_rect = Rect::from_min_size(pos2(r.right() - 24.0, r.bottom() - 24.0), vec2(20.0, 20.0));
+    let confirm_rect = Rect::from_min_size(pos2(r.left() + 4.0, r.top() + 4.0), vec2(20.0, 20.0));
     let confirm_resp = more.then(|| ui.interact(confirm_rect, egui::Id::unique(("more-face-confirm", f.photo, f.index)), Sense::click()));
-    let above_rect = Rect::from_min_size(pos2(r.left() + 4.0, r.top() + 4.0), vec2(24.0, 20.0));
+    // the two that name faces sit together at the top left, where the unnamed faces show their check, ✓✓ just
+    // below ✓; × hides, apart in the other top corner
+    let above_rect = confirm_rect.translate(vec2(0.0, 24.0));
     let above_resp = more.then(|| ui.interact(above_rect, egui::Id::unique(("more-face-above", f.photo, f.index)), Sense::click()));
     if more {
         register(ui, format!("more-face-above:{}:{}", f.photo, f.index), above_rect);
@@ -340,30 +356,35 @@ fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, spec: &TileSpec) -> Hit {
     }
     let mut hit = Hit::Nothing;
     if more && hovered {
-        // a check at the bottom right says a click confirms; × hides and ↑ names all above this score
-        let badge = Rect::from_min_size(pos2(r.right() - 24.0, r.bottom() - 24.0), vec2(20.0, 20.0));
-        p.circle_filled(badge.center(), 12.0, Color32::from_rgba_unmultiplied(30, 30, 30, 220));
-        let c = badge.center();
+        // three badges of one size, each drawn over the spot it answers to: ✓ (top left) confirms, ✓✓ (below it)
+        // names all at or above this score and × (top right) hides
+        let backing = Color32::from_rgba_unmultiplied(30, 30, 30, 220);
+        p.circle_filled(confirm_rect.center(), confirm_rect.width() / 2.0, backing);
+        let c = confirm_rect.center();
         let check = [pos2(c.x - 5.0, c.y), pos2(c.x - 1.5, c.y + 4.0), pos2(c.x + 5.5, c.y - 4.0)];
         p.line_segment([check[0], check[1]], Stroke::new(2.0, Color32::WHITE));
         p.line_segment([check[1], check[2]], Stroke::new(2.0, Color32::WHITE));
-        p.circle_filled(x_rect.center(), 10.0, Color32::from_rgba_unmultiplied(30, 30, 30, 220));
+        p.circle_filled(x_rect.center(), x_rect.width() / 2.0, backing);
         let xc: Pos2 = x_rect.center();
-        p.line_segment([pos2(xc.x - 3.5, xc.y - 3.5), pos2(xc.x + 3.5, xc.y + 3.5)], Stroke::new(1.6, Color32::WHITE));
-        p.line_segment([pos2(xc.x - 3.5, xc.y + 3.5), pos2(xc.x + 3.5, xc.y - 3.5)], Stroke::new(1.6, Color32::WHITE));
-        p.rect_filled(above_rect, 4.0, Color32::from_rgba_unmultiplied(30, 30, 30, 220));
+        p.line_segment([pos2(xc.x - 4.0, xc.y - 4.0), pos2(xc.x + 4.0, xc.y + 4.0)], Stroke::new(2.0, Color32::WHITE));
+        p.line_segment([pos2(xc.x - 4.0, xc.y + 4.0), pos2(xc.x + 4.0, xc.y - 4.0)], Stroke::new(2.0, Color32::WHITE));
+        p.circle_filled(above_rect.center(), above_rect.width() / 2.0, backing);
+        // ✓✓: this face and every one before it (they come in order of similarity, so before it in the grid,
+        // above or to the left)
         let ac = above_rect.center();
-        let arrow = Stroke::new(2.0, Color32::WHITE);
-        p.line_segment([pos2(ac.x, ac.y + 5.0), pos2(ac.x, ac.y - 5.0)], arrow);
-        p.line_segment([pos2(ac.x - 4.0, ac.y - 1.0), pos2(ac.x, ac.y - 5.0)], arrow);
-        p.line_segment([pos2(ac.x, ac.y - 5.0), pos2(ac.x + 4.0, ac.y - 1.0)], arrow);
+        let stroke = Stroke::new(1.8, Color32::WHITE);
+        for dx in [-2.5, 2.0] {
+            let tick = [pos2(ac.x + dx - 4.0, ac.y), pos2(ac.x + dx - 1.2, ac.y + 3.0), pos2(ac.x + dx + 4.0, ac.y - 3.0)];
+            p.line_segment([tick[0], tick[1]], stroke);
+            p.line_segment([tick[1], tick[2]], stroke);
+        }
     }
     if more {
-        let tip = format!("Looks like {name} (similarity {:.2}). Click to confirm.", f.score);
+        let tip = format!("Looks like {name} (similarity {:.2}). Click to open this photo, ✓ to confirm.", f.score);
         let _ = resp.clone().on_hover_text(tip);
         if let Some(above) = above_resp.as_ref() {
             let _ = above.clone().on_hover_text(format!(
-                "All above: confirm {above_count} faces as {name} (this face and every shown face with equal or higher similarity). Press A."
+                "Confirm this and all before it: {above_count} faces as {name} (this face and every shown face with equal or higher similarity). Press A."
             ));
         }
         if x_resp.as_ref().is_some_and(|x| x.clicked()) {
