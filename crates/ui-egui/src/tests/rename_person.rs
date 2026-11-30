@@ -45,6 +45,17 @@ fn click(h: &mut Headless, id: &str) {
     h.step();
 }
 
+/// A double click on widget `id`, after a pause, so it is not read as the end of an earlier burst of clicks.
+fn double_click(h: &mut Headless, id: &str) {
+    for _ in 0..30 {
+        h.step();
+    }
+    let r = h.request("ui.clickWidget", json!({"id": id, "count": 2}), T);
+    assert_eq!(r["ok"], true, "{id}: {r}");
+    h.step();
+    h.step();
+}
+
 fn right_click(h: &mut Headless, id: &str) {
     let c = widget(h, id).center();
     let r = h.request("ui.click", json!({"x": c.x, "y": c.y, "button": "right"}), T);
@@ -149,7 +160,7 @@ fn a_face_opened_from_a_person_page_shows_among_their_photos() {
     h.app.session.execute("library.filter", &json!({"only": [ids[2].0]})).unwrap();
     h.request("engine.execute", json!({"command": "view.person", "params": {"name": "Jane Doe"}}), T);
     h.step();
-    click(&mut h, &format!("person-face:{}:0", ids[0].0));
+    double_click(&mut h, &format!("person-face:{}:0", ids[0].0));
     assert_eq!(h.app.ui.view, crate::state::ViewMode::Detail);
     assert_eq!(h.app.session.active(), Some(ids[0]));
     let mut shown = h.app.session.visible().to_vec();
@@ -174,7 +185,7 @@ fn escape_returns_to_the_person_page_until_the_loupe_is_left() {
     let open = |h: &mut Headless| {
         h.request("engine.execute", json!({"command": "view.person", "params": {"name": "Jane Doe"}}), T);
         h.step();
-        click(h, &format!("person-face:{}:0", ids[0].0));
+        double_click(h, &format!("person-face:{}:0", ids[0].0));
     };
     let escape = |h: &mut Headless| {
         let r = h.request("ui.key", json!({"key": "Escape"}), T);
@@ -239,7 +250,7 @@ fn people_keeps_its_scroll_past_a_person_page() {
     assert!(!before.contains(&"person:P00".to_string()), "scrolled down: {before:?}");
     click(&mut h, &before[before.len() / 2]);
     let face = h.app.widgets.iter().map(|(w, _)| w.clone()).find(|w| w.starts_with("person-face:")).expect("their page shows a face");
-    click(&mut h, &face);
+    double_click(&mut h, &face);
     assert_eq!(h.app.ui.view, crate::state::ViewMode::Detail);
     for _ in 0..2 {
         let r = h.request("ui.key", json!({"key": "Escape"}), T);
