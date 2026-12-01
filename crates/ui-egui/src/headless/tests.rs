@@ -1037,7 +1037,7 @@ fn person_more_selects_all_above_for_one_confirm() {
         h.app.caches.person_page = Some(("Jane Doe".into(), h.app.session.catalog.revision, h.app.caches.faces_indexed, 0.0, Arc::new(page.clone())));
         h.step();
     };
-    h.app.ui.dismissed_faces.insert((ids[4].0, 0));
+    h.app.ui.dismissed_faces.insert(("jane doe".into(), ids[4].0, 0));
     set_page(&mut h);
     let bulk_id = format!("more-face-above:{}:0", ids[2].0);
     assert!(h.request("ui.widgets", json!({"filter": "more-face-above:"}), t).to_string().contains(&bulk_id));
@@ -1182,13 +1182,69 @@ fn suggestions_are_selected_then_confirmed_or_hidden() {
     set_page(&mut h);
     click(&mut h, tile(4), false);
     click(&mut h, "person:hideSelected".into(), false);
-    assert!(h.app.ui.dismissed_faces.contains(&(ids[4].0, 0)), "Hide hides it");
+    assert!(h.app.ui.dismissed_faces.contains(&("jane doe".into(), ids[4].0, 0)), "Hide hides it from Jane");
     assert_eq!(name(&h, 4), None, "without naming it");
     let r = h.request("ui.clickWidget", json!({"id": tile(2), "count": 2}), t);
     assert_eq!(r["ok"], true, "{r}");
     set_page(&mut h);
     assert_eq!((h.app.ui.view, h.app.session.active()), (ViewMode::Detail, Some(ids[2])), "a double click opens the photo");
     assert_eq!(name(&h, 2), None);
+}
+
+/// A confirmed face is selected with a click, like a suggestion; "Not Jane Doe" takes her name off the selected faces only,
+/// in one undo step, and keeps them out of her suggestions for the session, though not out of anyone else's.
+#[test]
+fn a_wrong_name_is_taken_off_confirmed_faces() {
+    use crate::state::ViewMode;
+    use lightcraft_catalog::Op;
+    let mut h = demo([1400.0, 900.0]);
+    let t = Duration::from_secs(10);
+    let ids: Vec<_> = h.app.session.catalog.photos().map(|p| p.id).take(3).collect();
+    let rect = lightcraft_geom::Rect { x0: 0.25, y0: 0.2, x1: 0.55, y1: 0.6 };
+    for (id, name) in ids.iter().zip([Some("Jane Doe"), Some("Jane Doe"), Some("John Roe")]) {
+        let mut meta = h.app.session.catalog.photo(*id).unwrap().meta.clone();
+        meta.regions =
+            vec![lightcraft_meta::Region { rect, kind: lightcraft_meta::RegionKind::Face, name: name.map(str::to_string), description: None }];
+        h.app.session.commit("setup", Op::SetMeta { id: *id, meta: Box::new(meta) }).unwrap();
+    }
+    let face = |id: &lightcraft_catalog::PhotoId| crate::panels::person::Face { photo: id.0, index: 0, rect, score: 0.9 };
+    // the pages are held still: the engine's suggestions depend on recognition
+    let page = |name: &str, confirmed: Vec<crate::panels::person::Face>, more: Vec<crate::panels::person::Face>| crate::panels::person::PersonPage {
+        name: name.into(),
+        total: confirmed.len(),
+        confirmed,
+        more,
+        ready: true,
+        pending: 0,
+    };
+    let show = |h: &mut Headless, p: &crate::panels::person::PersonPage| {
+        h.request("engine.execute", json!({"command": "view.person", "params": {"name": p.name}}), t);
+        for _ in 0..3 {
+            h.app.caches.person_page = Some((p.name.clone(), h.app.session.catalog.revision, h.app.caches.faces_indexed, 0.0, Arc::new(p.clone())));
+            h.step();
+        }
+    };
+    let jane = page("Jane Doe", vec![face(&ids[0]), face(&ids[1])], vec![]);
+    show(&mut h, &jane);
+    let r = h.request("ui.clickWidget", json!({"id": format!("person-face:{}:0", ids[1].0)}), t);
+    assert_eq!(r["ok"], true, "{r}");
+    show(&mut h, &jane);
+    assert_eq!(h.app.ui.confirmed_selected.len(), 1, "a click selects a confirmed face");
+    assert_eq!(h.app.ui.view, ViewMode::People, "and doesn't open it");
+    let undo = h.app.session.undo.len();
+    let r = h.request("ui.clickWidget", json!({"id": "person:notPerson"}), t);
+    assert_eq!(r["ok"], true, "{r}");
+    h.step();
+    let name = |h: &Headless, i: usize| h.app.session.catalog.photo(ids[i]).unwrap().meta.regions[0].name.clone();
+    assert_eq!((name(&h, 0).as_deref(), name(&h, 1)), (Some("Jane Doe"), None), "only the selected face loses the name");
+    assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step");
+    assert!(h.app.ui.confirmed_selected.is_empty());
+    // it looks like Jane, but isn't suggested as her again; it still is as someone else
+    let suggested = |h: &Headless| h.app.widgets.iter().any(|(w, _)| *w == format!("more-face:{}:0", ids[1].0));
+    show(&mut h, &page("Jane Doe", vec![face(&ids[0])], vec![face(&ids[1])]));
+    assert!(!suggested(&h), "not suggested as Jane");
+    show(&mut h, &page("John Roe", vec![face(&ids[2])], vec![face(&ids[1])]));
+    assert!(suggested(&h), "still suggested as John");
 }
 
 /// By keyboard, Space on a focused suggestion selects it (the focus stays) and Return opens its photo.

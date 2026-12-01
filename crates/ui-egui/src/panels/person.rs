@@ -1,7 +1,8 @@
 //! A person's page in the People view: only cropped faces, never whole photos. First the faces already named, then a
 //! "More" section with the unnamed faces that look like them (best first). As in the photo grids, a click selects a
 //! suggestion (Shift-click a range) and a double click opens its photo; the bar above confirms or hides what is
-//! selected, and ✓✓ on a face selects it and every one before it.
+//! selected, and ✓✓ on a face selects it and every one before it. Confirmed faces are selected the same way, and the
+//! bar takes the name off them ("Not Jane Doe"), keeping them out of that person's suggestions for the session.
 //!
 //! The engine does the looking (`faces.person`); this draws it. Only the rows on screen ask for a face render.
 
@@ -111,6 +112,7 @@ fn select_above(app: &mut LightcraftApp, name: &str, more: &[&Face], score: f32)
         app.ui.more_selected = (name.to_string(), Default::default());
     }
     let batch = at_or_above(more, score);
+    app.ui.confirmed_selected.clear();
     if unselect {
         for k in &batch {
             app.ui.more_selected.1.remove(k);
@@ -139,21 +141,44 @@ pub(crate) fn handle_bulk_key(app: &mut LightcraftApp, ctx: &egui::Context) -> b
     let target = page
         .more
         .iter()
-        .filter(|f| !app.ui.dismissed_faces.contains(&(f.photo, f.index)))
+        .filter(|f| !hidden(app, &name, f))
         .find(|f| {
             let widget = format!("more-face:{}:{}", f.photo, f.index);
             app.widgets.iter().any(|(id, rect)| id == &widget && pointer.is_some_and(|p| rect.contains(p)))
         })
         .or_else(|| {
-            page.more.iter().filter(|f| !app.ui.dismissed_faces.contains(&(f.photo, f.index))).find(|f| {
+            page.more.iter().filter(|f| !hidden(app, &name, f)).find(|f| {
                 // the tile or any of its badges
                 ctx.memory(|m| ["more-face", "more-face-above"].iter().any(|salt| m.has_focus(egui::Id::unique((*salt, f.photo, f.index)))))
             })
         });
     let Some(target) = target else { return false };
-    let more: Vec<&Face> = page.more.iter().filter(|f| !app.ui.dismissed_faces.contains(&(f.photo, f.index))).collect();
+    let more: Vec<&Face> = page.more.iter().filter(|f| !hidden(app, &name, f)).collect();
     select_above(app, &name, &more, target.score);
     true
+}
+
+/// Whether `f` is hidden from `person`'s suggestions (for this session). People are grouped ignoring capitalization, and so
+/// is this.
+fn hidden(app: &LightcraftApp, person: &str, f: &Face) -> bool {
+    app.ui.dismissed_faces.contains(&(person.trim().to_lowercase(), f.photo, f.index))
+}
+
+/// A click on confirmed face number `i` of `confirmed`: select it or not, or with Shift every one from the last one
+/// clicked. Suggestions and confirmed faces are not selected together: they have different things to do.
+fn select_confirmed(app: &mut LightcraftApp, confirmed: &[Face], i: usize, shift: bool) {
+    let Some(f) = confirmed.get(i) else { return };
+    app.ui.more_selected.1.clear();
+    let selected = &mut app.ui.confirmed_selected;
+    match app.ui.confirmed_anchor.filter(|_| shift) {
+        Some(a) => selected.extend(confirmed.get(a.min(i)..=a.max(i)).unwrap_or_default().iter().map(|f| (f.photo, f.index))),
+        None => {
+            if !selected.remove(&(f.photo, f.index)) {
+                selected.insert((f.photo, f.index));
+            }
+            app.ui.confirmed_anchor = Some(i);
+        }
+    }
 }
 
 /// Open `photo` in the loupe among the photos of its own folder, as Show in Folders does, with no filter, so the
@@ -171,6 +196,7 @@ pub(crate) fn open_in_its_folder(app: &mut LightcraftApp, photo: u64) {
 /// A click on suggestion number `i` of `more`: select it or not, or with Shift every one from the last one clicked.
 fn select(app: &mut LightcraftApp, more: &[&Face], i: usize, shift: bool) {
     let Some(f) = more.get(i) else { return };
+    app.ui.confirmed_selected.clear();
     let selected = &mut app.ui.more_selected.1;
     match app.ui.more_anchor.filter(|_| shift) {
         Some(a) => selected.extend(more.get(a.min(i)..=a.max(i)).unwrap_or_default().iter().map(|f| (f.photo, f.index))),
@@ -181,6 +207,46 @@ fn select(app: &mut LightcraftApp, more: &[&Face], i: usize, shift: bool) {
             app.ui.more_anchor = Some(i);
         }
     }
+}
+
+/// The bar shown while confirmed faces are selected: how many, "Not {name}" (takes the name off them as one undo step
+/// and keeps them out of this person's suggestions for the session) and Clear.
+fn confirmed_bar(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str, confirmed: &[Face]) {
+    let selected: Vec<(u64, usize)> = confirmed.iter().map(|f| (f.photo, f.index)).filter(|k| app.ui.confirmed_selected.contains(k)).collect();
+    if selected.is_empty() {
+        return;
+    }
+    let t = Tokens::get(ui.ctx());
+    let n = selected.len();
+    let (mut remove, mut clear) = (false, false);
+    ui.horizontal(|ui| {
+        ui.add_space(PAD - 4.0);
+        let count = if n == 1 { "1 face selected".to_string() } else { format!("{n} faces selected") };
+        ui.label(RichText::new(count).color(t.text));
+        let b = ui.button(crate::i18n::tr_format!("Not {name}", name = name)).on_hover_text(crate::i18n::tr_format!(
+            "Take the name {name} off these faces; they are not suggested as {name} again this session",
+            name = name
+        ));
+        register(ui, "person:notPerson", b.rect);
+        remove = b.clicked();
+        let b = ui.button(crate::i18n::tr("Clear"));
+        register(ui, "person:clearSelected", b.rect);
+        clear = b.clicked();
+    });
+    ui.add_space(4.0);
+    if remove {
+        let faces: Vec<Value> = selected.iter().map(|(photo, index)| json!({"photo": photo, "index": index})).collect();
+        if let Err(error) = app.run("faces.nameFaces", json!({"faces": faces, "name": null})) {
+            app.toast(ui.ctx(), error);
+            return;
+        }
+        let person = name.trim().to_lowercase();
+        app.ui.dismissed_faces.extend(selected.iter().map(|(photo, index)| (person.clone(), *photo, *index)));
+    } else if !clear {
+        return;
+    }
+    app.ui.confirmed_selected.clear();
+    app.ui.confirmed_anchor = None;
 }
 
 /// The bar shown while suggestions are selected: how many, Confirm (one undo step), Hide and Clear.
@@ -219,7 +285,8 @@ fn selection_bar(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str, more: &
             return;
         }
     } else if hide {
-        app.ui.dismissed_faces.extend(selected.iter().copied());
+        let person = name.trim().to_lowercase();
+        app.ui.dismissed_faces.extend(selected.iter().map(|(photo, index)| (person.clone(), *photo, *index)));
     } else if !clear {
         return;
     }
@@ -268,15 +335,19 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
         );
         return;
     }
-    let dismissed = &app.ui.dismissed_faces;
-    let more: Vec<&Face> = page.more.iter().filter(|f| !dismissed.contains(&(f.photo, f.index))).collect();
-    // a selection belongs to one page, and only to faces still suggested on it
+    let more: Vec<&Face> = page.more.iter().filter(|f| !hidden(app, name, f)).collect();
+    // a selection belongs to one page, and only to faces still suggested (or confirmed) on it
     if app.ui.more_selected.0 != name {
         app.ui.more_selected = (name.to_string(), Default::default());
         app.ui.more_anchor = None;
+        app.ui.confirmed_selected.clear();
+        app.ui.confirmed_anchor = None;
     }
     let still: std::collections::HashSet<(u64, usize)> = more.iter().map(|f| (f.photo, f.index)).collect();
     app.ui.more_selected.1.retain(|k| still.contains(k));
+    let confirmed: std::collections::HashSet<(u64, usize)> = page.confirmed.iter().map(|f| (f.photo, f.index)).collect();
+    app.ui.confirmed_selected.retain(|k| confirmed.contains(k));
+    confirmed_bar(app, ui, &shown_name, &page.confirmed);
     selection_bar(app, ui, &shown_name, &more);
     // what the "More" section says when it has no faces to show
     let recognising = app.caches.faces_active || page.ready;
@@ -317,21 +388,20 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
                 let Some(f) = page.confirmed.get(row * cols + col) else { break };
                 shown += 1;
                 let min = area.min + vec2(PAD + col as f32 * (edge + super::people::TILE_GAP), PAD + row as f32 * row_h);
-                if let Hit::Open = tile(
-                    app,
-                    ui,
-                    &TileSpec {
-                        r: Rect::from_min_size(min, vec2(edge, edge)),
-                        f,
-                        ppp,
-                        more: false,
-                        name: &shown_name,
-                        above_count: 0,
-                        preview: false,
-                        all_selected: false,
-                    },
-                ) {
-                    hit = Some((Hit::Open, f.clone()));
+                let spec = TileSpec {
+                    r: Rect::from_min_size(min, vec2(edge, edge)),
+                    f,
+                    ppp,
+                    more: false,
+                    name: &shown_name,
+                    above_count: 0,
+                    preview: false,
+                    all_selected: false,
+                };
+                match tile(app, ui, &spec) {
+                    Hit::Open => hit = Some((Hit::Open, f.clone())),
+                    Hit::Select { shift } => select_confirmed(app, &page.confirmed, row * cols + col, shift),
+                    _ => {}
                 }
             }
         }
@@ -436,20 +506,17 @@ struct TileSpec<'a> {
     all_selected: bool,
 }
 
-/// One face tile. As in the photo grids, a double click (or Return) opens its photo; on a "More" tile a click (or Space)
-/// selects it, and ✓✓, shown on hover or keyboard focus and reached by Tab after the tile, selects it and every one
-/// before it.
+/// One face tile. As in the photo grids, a double click (or Return) opens its photo and a click (or Space) selects it; a
+/// "More" tile also has ✓✓, shown on hover or keyboard focus and reached by Tab after the tile, which selects it and
+/// every one before it.
 fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, spec: &TileSpec) -> Hit {
     let TileSpec { r, f, ppp, more, name, above_count, preview, all_selected } = *spec;
     let t = Tokens::get(ui.ctx());
     let salt = if more { "more-face" } else { "person-face" };
-    let selected = more && app.ui.more_selected.1.contains(&(f.photo, f.index));
+    let key = (f.photo, f.index);
+    let selected = if more { app.ui.more_selected.1.contains(&key) } else { app.ui.confirmed_selected.contains(&key) };
     let resp = ui.interact(r, egui::Id::unique((salt, f.photo, f.index)), Sense::click());
-    if more {
-        crate::widgets::announce_selected(&resp, name.to_string(), selected);
-    } else {
-        crate::widgets::announce(&resp, name.to_string());
-    }
+    crate::widgets::announce_selected(&resp, name.to_string(), selected);
     register(ui, format!("{salt}:{}:{}", f.photo, f.index), r);
     // ✓✓ at the top right, added after the tile so it wins there and Tab reaches it next; the top left shows the
     // selection's check, as on the unnamed faces
@@ -533,8 +600,14 @@ fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, spec: &TileSpec) -> Hit {
             Hit::Nothing
         }
     } else {
-        let _ = resp.clone().on_hover_text(format!("{name} — double-click to open this photo"));
-        if resp.double_clicked() || returned { Hit::Open } else { Hit::Nothing }
+        let _ = resp.clone().on_hover_text(format!("{name} — click to select, double-click to open this photo"));
+        if resp.double_clicked() || returned {
+            Hit::Open
+        } else if resp.clicked() {
+            Hit::Select { shift: ui.input(|i| i.modifiers.shift) }
+        } else {
+            Hit::Nothing
+        }
     }
 }
 

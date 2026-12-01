@@ -330,9 +330,13 @@ with their name (a double click opens that photo, among their photos), then **Mo
 them, most alike first. These work as the photo grids and the unnamed faces do: a click selects a suggestion and
 Shift-click a range, and a double click opens its photo in the loupe, among the photos of its own folder (Escape comes
 back here, also after stepping to other photos). While suggestions are selected, a bar above the faces offers
-**Confirm** (that names them, as one undo step, and they move up into their faces), **Hide** (for this session) and
-**Clear**. By keyboard, Space on a focused suggestion selects it, Return opens it, and Tab moves on to its `✓✓` (shown
-while the suggestion or `✓✓` has the focus).
+**Confirm** (that names them, as one undo step, and they move up into their faces), **Hide** and **Clear**. Hiding
+lasts for this session and only on this person's page: a face that is not Jane may still be suggested as John. By
+keyboard, Space on a focused suggestion selects it, Return opens it, and Tab moves on to its `✓✓` (shown while the
+suggestion or `✓✓` has the focus).
+Their confirmed faces are selected the same way (a click, Shift-click, or Space). The bar then offers **Not Jane Doe**,
+which takes the name off the selected faces as one undo step: they go back to the unnamed faces, and are not suggested
+as that person again this session. Suggestions and confirmed faces are not selected together.
 The `✓✓` control, at the top right of a suggestion under the pointer, selects that face and every currently shown,
 non-hidden suggestion before it, that is with an equal or higher similarity score, adding them to the selection; when
 they all are selected already, it unselects them. While the pointer is on it (or it has the keyboard focus), every face

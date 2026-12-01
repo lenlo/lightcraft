@@ -181,9 +181,10 @@ pub struct UiState {
     /// Whether Assisted Culling stacked its bursts the last time it was confirmed (this session).
     #[serde(skip)]
     pub cull_stack: bool,
-    /// "More" faces the user hid, for this session: (photo, region index).
+    /// Faces hidden from a person's "More" suggestions, for this session: (the person, lower-cased as people are grouped,
+    /// photo, region index). Hidden from that person only: a face that is not Jane may still be John.
     #[serde(skip)]
-    pub dismissed_faces: std::collections::HashSet<(u64, usize)>,
+    pub dismissed_faces: std::collections::HashSet<(String, u64, usize)>,
     /// The unnamed faces selected in the People view (photo, region), the name being typed for them, the face last
     /// clicked (Shift-click selects a range from it) and whether the name box should take the keyboard.
     #[serde(skip)]
@@ -200,6 +201,12 @@ pub struct UiState {
     pub more_selected: (String, std::collections::HashSet<(u64, usize)>),
     #[serde(skip)]
     pub more_anchor: Option<usize>,
+    /// The confirmed faces selected on a person's page (photo, region), to take the name off together, and the one last
+    /// clicked. They belong to the page `more_selected` names.
+    #[serde(skip)]
+    pub confirmed_selected: std::collections::HashSet<(u64, usize)>,
+    #[serde(skip)]
+    pub confirmed_anchor: Option<usize>,
     /// The similarity of the suggestion whose ✓✓ is under the pointer or focused (last frame): the faces it covers show it.
     #[serde(skip)]
     pub more_above_hover: Option<f32>,
@@ -621,6 +628,8 @@ impl Default for UiState {
             unnamed_focus: false,
             more_selected: Default::default(),
             more_anchor: None,
+            confirmed_selected: Default::default(),
+            confirmed_anchor: None,
             more_above_hover: None,
             hidden_locations: Vec::new(),
             dragging_control: None,
