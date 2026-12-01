@@ -1247,6 +1247,36 @@ fn a_wrong_name_is_taken_off_confirmed_faces() {
     assert!(suggested(&h), "still suggested as John");
 }
 
+/// Confirmed faces work as suggestions do: selecting one moves no face, and a double click opens the photo without
+/// selecting the face.
+#[test]
+fn a_double_click_on_a_confirmed_face_opens_it_without_selecting_it() {
+    use crate::state::ViewMode;
+    let (mut h, ids, set_page) = suggestions_page(&[0.9]);
+    let t = Duration::from_secs(10);
+    let rect = |h: &Headless, id: &str| h.app.widgets.iter().find(|(w, _)| w == id).map(|(_, r)| *r);
+    let confirmed = format!("person-face:{}:0", ids[0].0);
+    let suggestion = format!("more-face:{}:0", ids[1].0);
+    let before = rect(&h, &suggestion);
+    assert!(before.is_some(), "the suggestion is shown");
+    h.request("ui.clickWidget", json!({"id": confirmed}), t);
+    set_page(&mut h);
+    set_page(&mut h);
+    assert!(h.app.ui.confirmed_selected.contains(&(ids[0].0, 0)), "a click selects the confirmed face");
+    assert_eq!(rect(&h, &suggestion), before, "selecting it moves no face");
+    h.request("ui.clickWidget", json!({"id": "person:clearSelected"}), t);
+    set_page(&mut h);
+    for _ in 0..30 {
+        h.step();
+    }
+    h.request("ui.clickWidget", json!({"id": confirmed}), t);
+    set_page(&mut h);
+    h.request("ui.clickWidget", json!({"id": confirmed}), t);
+    set_page(&mut h);
+    assert_eq!((h.app.ui.view, h.app.session.active()), (ViewMode::Detail, Some(ids[0])), "the double click opens the photo");
+    assert!(h.app.ui.confirmed_selected.is_empty(), "the face looked at isn't selected");
+}
+
 /// Looking at a suggestion doesn't select it: a double click opens its photo and leaves the selection as it was (its
 /// first click selected the face, and the second puts that back). Selecting a face doesn't move the faces, so the second
 /// click lands on the face the first one did.
