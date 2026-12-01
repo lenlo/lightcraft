@@ -380,6 +380,14 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
         if rename.clicked() {
             super::people::open_rename(app, &shown_name);
         }
+        // past their own faces, which can run to hundreds, to the ones that look like them
+        if !page.more.is_empty() {
+            let jump = ui.button(crate::i18n::tr("Go to Suggestions")).on_hover_text(crate::i18n::tr("The faces that look like them, below theirs"));
+            register(ui, "person:jumpMore", jump.rect);
+            if jump.clicked() {
+                app.ui.person_jump_more = true;
+            }
+        }
         let count = if page.total == 1 { "1 face".to_string() } else { format!("{} faces", page.total) };
         ui.label(RichText::new(count).color(t.text_dim));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -400,6 +408,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
             "No faces by that name",
             "They may have been renamed or removed. Go back to People",
         );
+        // nowhere to go to: not kept for another page
+        app.ui.person_jump_more = false;
         return;
     }
     let more: Vec<&Face> = page.more.iter().filter(|f| !hidden(app, name, f)).collect();
@@ -446,6 +456,10 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
         let more_top = PAD + confirmed_rows as f32 * row_h + 12.0;
         let total_h = more_top + SECTION_H + more_rows as f32 * row_h + PAD;
         let (area, _) = ui.allocate_exact_size(vec2(width, total_h), Sense::hover());
+        if std::mem::take(&mut app.ui.person_jump_more) {
+            let target = Rect::from_min_size(pos2(area.left(), area.top() + more_top), vec2(width, SECTION_H));
+            ui.scroll_to_rect(target, Some(egui::Align::TOP));
+        }
         let visible = |top: f32, rows: usize| {
             let first = ((viewport.top() - top) / row_h).floor().max(0.0) as usize;
             let last = (((viewport.bottom() - top) / row_h).ceil().max(0.0) as usize).min(rows);

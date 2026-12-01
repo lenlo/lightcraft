@@ -167,6 +167,9 @@ pub struct UiState {
     /// The person whose page the People view shows (their faces and the faces that look like them); `None`: everyone.
     #[serde(skip)]
     pub person_page: Option<String>,
+    /// Go to Suggestions was pressed: the person's page scrolls to its "More" section on the next frame.
+    #[serde(skip)]
+    pub person_jump_more: bool,
     /// The person page a photo in the loupe was opened from (`None`: the People view's unnamed faces), and that photo:
     /// Escape goes back there (not to the grid), also after stepping to other photos, until the loupe is left.
     #[serde(skip)]
@@ -628,6 +631,7 @@ impl Default for UiState {
             collapsed_sidebar: Vec::new(),
             name_edit: None,
             person_page: None,
+            person_jump_more: false,
             person_from: None,
             last_person: None,
             cull_burst: None,

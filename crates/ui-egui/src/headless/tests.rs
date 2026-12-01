@@ -1247,6 +1247,41 @@ fn a_wrong_name_is_taken_off_confirmed_faces() {
     assert!(suggested(&h), "still suggested as John");
 }
 
+/// Go to Suggestions scrolls a person's page past their own faces to "More".
+#[test]
+fn go_to_suggestions_scrolls_past_their_own_faces() {
+    let (mut h, ids, _) = suggestions_page(&[0.9]);
+    let rect = lightcraft_geom::Rect { x0: 0.25, y0: 0.2, x1: 0.55, y1: 0.6 };
+    // many faces of their own, so More starts far below the window
+    let confirmed: Vec<_> = (0..120).map(|k| crate::panels::person::Face { photo: 100_000 + k, index: 0, rect, score: 0.0 }).collect();
+    let page = crate::panels::person::PersonPage {
+        name: "Jane Doe".into(),
+        total: confirmed.len(),
+        confirmed,
+        more: vec![crate::panels::person::Face { photo: ids[1].0, index: 0, rect, score: 0.9 }],
+        ready: true,
+        pending: 0,
+    };
+    let show = |h: &mut Headless| {
+        for _ in 0..3 {
+            h.app.caches.person_page =
+                Some(("Jane Doe".into(), h.app.session.catalog.revision, h.app.caches.faces_indexed, 0.0, Arc::new(page.clone())));
+            h.step();
+        }
+    };
+    show(&mut h);
+    let shown = |h: &Headless, id: &str| h.app.widgets.iter().any(|(w, _)| w == id);
+    let suggestion = format!("more-face:{}:0", ids[1].0);
+    assert!(shown(&h, "person-face:100000:0") && !shown(&h, &suggestion), "the page starts at their own faces");
+    let r = h.request("ui.clickWidget", json!({"id": "person:jumpMore"}), Duration::from_secs(10));
+    assert_eq!(r["ok"], true, "{r}");
+    // the scroll is animated over a few frames
+    for _ in 0..20 {
+        show(&mut h);
+    }
+    assert!(shown(&h, &suggestion) && !shown(&h, "person-face:100000:0"), "it shows the suggestions, past their first faces");
+}
+
 /// Confirmed faces work as suggestions do: selecting one moves no face, and a double click opens the photo without
 /// selecting the face.
 #[test]
