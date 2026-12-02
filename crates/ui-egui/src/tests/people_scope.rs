@@ -205,6 +205,50 @@ fn a_browsed_folder_shows_its_path_and_include_subfolders() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A person's page shows their faces in the album shown; All Photos shows the rest, and Show photos shows the photos the
+/// page is about. Showing another album goes back to that album's faces.
+#[test]
+fn a_persons_page_shows_the_faces_of_the_view_or_all_of_them() {
+    let mut h = demo();
+    let ids: Vec<PhotoId> = h.app.session.catalog.photos().map(|p| p.id).take(3).collect();
+    let (here, there, other) = (ids[0], ids[1], ids[2]);
+    set_faces(&mut h, here, vec![face(0.1, Some("Ann"))]);
+    set_faces(&mut h, there, vec![face(0.1, Some("Ann"))]);
+    set_faces(&mut h, other, vec![face(0.1, Some("Bea"))]);
+    let tile = |id: PhotoId| format!("person-face:{}:0", id.0);
+    let mut album = |name: &str, id: PhotoId| {
+        let a = exec(&mut h, "album.create", json!({"name": name}))["id"].clone();
+        exec(&mut h, "album.addPhotos", json!({"id": a, "ids": [id.0]}));
+        a
+    };
+    let (first, second, third) = (album("First", here), album("Second", there), album("Third", other));
+    let show = |h: &mut Headless, a: &Value| exec(h, "library.source", json!({"kind": "album", "id": a}));
+    show(&mut h, &first);
+    exec(&mut h, "view.people", json!({}));
+    click(&mut h, "person:Ann");
+    assert!(shows(&mut h, &tile(here)) && !shows(&mut h, &tile(there)), "the album's");
+    click(&mut h, "person:everywhere");
+    assert!(shows(&mut h, &tile(here)) && shows(&mut h, &tile(there)), "all of theirs");
+    show(&mut h, &second);
+    h.step();
+    assert!(!shows(&mut h, &tile(here)) && shows(&mut h, &tile(there)), "another album's");
+    show(&mut h, &third);
+    h.step();
+    assert!(!shows(&mut h, &tile(here)) && !shows(&mut h, &tile(there)) && shows(&mut h, "person:everywhere"), "none here, and the way to them");
+    show(&mut h, &first);
+    h.step();
+    click(&mut h, "person:photos");
+    assert_eq!(h.app.session.visible_cloned(), vec![here]);
+    exec(&mut h, "library.filter", json!({"person": null}));
+    exec(&mut h, "view.person", json!({"name": "Ann", "everywhere": true}));
+    click(&mut h, "person:photos");
+    let mut all = h.app.session.visible_cloned();
+    all.sort();
+    let mut both = vec![here, there];
+    both.sort();
+    assert_eq!(all, both);
+}
+
 /// Review of #2640: an unnamed face selected in one scope can't be named once the view's scope no longer holds it, also
 /// when the Name button is pressed in the very frame the scope changed (the naming bar used to read the selection
 /// before it was brought up to date).

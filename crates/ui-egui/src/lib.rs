@@ -691,6 +691,8 @@ pub struct Caches {
     pub face_hints: Option<(u64, u64, u64, std::sync::Arc<panels::faces::Hints>)>,
     /// The open person page: (name, catalog revision, faces indexed, when it was asked for, the page).
     pub person_page: Option<(String, u64, u64, f64, std::sync::Arc<panels::person::PersonPage>)>,
+    /// What the open person page's faces are from ([`panels::person::scope`]).
+    pub person_page_scope: Option<String>,
     /// The unnamed faces: (catalog revision, what the view shows ([`people_scope`]), faces indexed, when it was
     /// asked for, the list).
     pub unnamed: Option<(u64, String, u64, f64, std::sync::Arc<panels::unnamed::Unnamed>)>,

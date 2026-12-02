@@ -30,6 +30,8 @@ pub struct Face {
 pub struct PersonPage {
     pub name: String,
     pub total: usize,
+    /// Their faces in the whole library, when the page shows a part of it.
+    pub in_library: usize,
     pub confirmed: Vec<Face>,
     pub more: Vec<Face>,
     /// Recognition is on, so an empty "More" means "none yet" and not "not looking".
@@ -54,6 +56,7 @@ pub fn parse(v: &Value) -> PersonPage {
     PersonPage {
         name: v["name"].as_str().unwrap_or("").to_string(),
         total: v["total"].as_u64().map_or(0, |n| usize::try_from(n).unwrap_or(0)),
+        in_library: v["inLibrary"].as_u64().map_or(0, |n| usize::try_from(n).unwrap_or(0)),
         confirmed: faces("confirmed"),
         more: faces("more"),
         ready: v["ready"] == true,
@@ -61,20 +64,38 @@ pub fn parse(v: &Value) -> PersonPage {
     }
 }
 
+/// Whether the view shows a part of the library, so that a person's page can show that or everything.
+fn narrowed(app: &LightcraftApp) -> bool {
+    let filter = &app.session.filter;
+    app.session.people_follow_source() || lightcraft_catalog::Filter { person: None, ..filter.clone() } != Default::default()
+}
+
+/// What the page's faces are from: the photos the view shows ([`crate::people_scope`]), or `None`, the whole library.
+fn scope(app: &LightcraftApp) -> Option<String> {
+    if !narrowed(app) {
+        return None;
+    }
+    let scope = crate::people_scope(&app.session);
+    (app.ui.person_everywhere.as_ref() != Some(&scope)).then_some(scope)
+}
+
 /// The page for `name`, asked for again only when the catalog changed, or (while the scan runs) at most once a second
 /// as it learns more faces.
 fn page_for(app: &mut LightcraftApp, name: &str, now: f64) -> Arc<PersonPage> {
     let (rev, indexed) = (app.session.catalog.revision, app.caches.faces_indexed);
+    let scope = scope(app);
     if let Some((n, r, i, at, page)) = &app.caches.person_page
         && n == name
+        && app.caches.person_page_scope == scope
         && *r == rev
         && (*i == indexed || now - *at < 1.0)
     {
         return page.clone();
     }
-    let v = app.session.execute("faces.person", &json!({"name": name})).unwrap_or(Value::Null);
+    let v = app.session.execute("faces.person", &json!({"name": name, "scope": scope.as_ref().map(|_| "view")})).unwrap_or(Value::Null);
     let page = Arc::new(parse(&v));
     app.caches.person_page = Some((name.to_string(), rev, indexed, now, page.clone()));
+    app.caches.person_page_scope = scope;
     page
 }
 
@@ -113,7 +134,7 @@ pub(crate) fn handle_bulk_key(app: &mut LightcraftApp, ctx: &egui::Context) -> b
         return false;
     }
     let Some((cached_name, cached_revision, _, _, page)) = &app.caches.person_page else { return false };
-    if *cached_name != name || *cached_revision != app.session.catalog.revision {
+    if *cached_name != name || *cached_revision != app.session.catalog.revision || app.caches.person_page_scope != scope(app) {
         return false;
     }
     let page = page.clone();
@@ -143,6 +164,10 @@ pub(crate) fn handle_bulk_key(app: &mut LightcraftApp, ctx: &egui::Context) -> b
 pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
     let t = Tokens::get(ui.ctx());
     let now = ui.input(|i| i.time);
+    // All Photos was chosen for another folder: this one starts on its own faces, and so does that one when shown again
+    if app.ui.person_everywhere.is_some() && app.ui.person_everywhere != Some(crate::people_scope(&app.session)) {
+        app.ui.person_everywhere = None;
+    }
     let page = page_for(app, name, now);
     let shown_name = if page.name.is_empty() { name.to_string() } else { page.name.clone() };
     ui.add_space(8.0);
@@ -161,18 +186,52 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
         }
         let count = if page.total == 1 { "1 face".to_string() } else { format!("{} faces", page.total) };
         ui.label(RichText::new(count).color(t.text_dim));
+        // the folder, album… shown, or all of theirs
+        if narrowed(app) {
+            let everywhere = scope(app).is_none();
+            let here = if app.session.people_follow_source() {
+                super::people::fit(ui.painter(), &crate::i18n::source_title(&app.session), t.font(13.0), 200.0)
+            } else {
+                crate::i18n::tr("Filtered photos").to_string()
+            };
+            let hint = crate::i18n::tr("Their faces in the photos this view shows");
+            for (id, label, hint, all) in [
+                ("person:here", here.as_str(), hint, false),
+                ("person:everywhere", crate::i18n::tr("All Photos"), crate::i18n::tr("Their faces in the whole library"), true),
+            ] {
+                let b = ui.selectable_label(everywhere == all, label).on_hover_text(hint);
+                register(ui, id, b.rect);
+                if b.clicked() && everywhere != all {
+                    let _ = app.run("view.person", json!({"name": shown_name, "everywhere": all}));
+                }
+            }
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(PAD - 4.0);
             let photos = ui.button(crate::i18n::tr("Show photos")).on_hover_text(crate::i18n::tr("Their photos in the grid"));
             register(ui, "person:photos", photos.rect);
             if photos.clicked() {
+                // the photos the page is about: the whole library's when it shows those
+                if narrowed(app) && scope(app).is_none() {
+                    let _ = app.run("library.clearFilter", json!({}));
+                    let _ = app.run("library.source", json!({"kind": "all"}));
+                }
                 let _ = app.run("library.filter", json!({"person": shown_name}));
                 let _ = app.run("view.photoGrid", json!({}));
             }
         });
     });
     ui.add_space(6.0);
-    if page.total == 0 {
+    if page.total == 0 && page.in_library > 0 && page.more.is_empty() {
+        super::empty_message(
+            ui,
+            ui.available_rect_before_wrap(),
+            "No faces of this person in these photos",
+            "Choose All Photos above to see all of theirs",
+        );
+        return;
+    }
+    if page.total == 0 && page.in_library == 0 {
         super::empty_message(
             ui,
             ui.available_rect_before_wrap(),
