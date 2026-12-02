@@ -467,13 +467,16 @@ fn ui_commands_2(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Val
             Ok(json!({"show": app.ui.face_boxes}))
         }
         "view.people" => {
-            // Everyone; the page just left stays one click away (the chip next to the title)
+            // Everyone in the photos the view shows; the page just left stays one click away (the chip next to the title)
             if let Some(name) = app.ui.person_page.take() {
                 app.ui.last_person = Some(name);
             }
             app.ui.person_from = None;
             app.ui.view = ViewMode::People;
-            Ok(json!({"people": app.session.catalog.people().len()}))
+            // and the source they come from (null: the whole library)
+            let people = app.caches.people(&app.session).len();
+            let source = app.session.people_follow_source().then(|| crate::i18n::source_title(&app.session));
+            Ok(json!({"people": people, "source": source}))
         }
         "view.person" => {
             // {name}: one person's page in the People view: their faces, and the faces that look like them
@@ -1337,8 +1340,15 @@ fn ui_commands_9(app: &mut LightcraftApp, _ctx: &egui::Context, id: &str, p: &Va
                 .map(|d| d.replace('T', " "))
                 .unwrap_or_default();
             let mode = p.get("mode").and_then(Value::as_str).unwrap_or("set").to_string();
-            app.ui.dialog =
-                Some(Dialog::CaptureTime { mode, time: time.get(..19).unwrap_or(&time).to_string(), days: 0, hours: 0, minutes: 0, zone: 0.0 });
+            app.ui.dialog = Some(Dialog::CaptureTime {
+                mode,
+                time: time.get(..19).unwrap_or(&time).to_string(),
+                days: 0,
+                hours: 0,
+                minutes: 0,
+                zone: 0.0,
+                each: false,
+            });
             Ok(Value::Null)
         }
         "dialog.labelNames" => {

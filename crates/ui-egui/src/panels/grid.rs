@@ -252,7 +252,7 @@ impl GridCache {
         }
     }
 
-    fn local(&mut self, cat: &Catalog, ids: &[PhotoId], generation: u64) -> usize {
+    pub(super) fn local(&mut self, cat: &Catalog, ids: &[PhotoId], generation: u64) -> usize {
         match self.local {
             Some((g, n)) if g == generation => n,
             _ => {
@@ -305,7 +305,7 @@ fn show_inner(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     match app.session.browse.clone().filter(|_| app.session.source == lightcraft_engine::LibrarySource::Folder) {
         Some(b) => {
             let local = app.caches.grid.local(&app.session.catalog, &ids, generation);
-            folder_header(app, ui, &b, &ids, local, &cnt);
+            folder_header(app, ui, &b, &FolderPhotos::Grid { ids: &ids, local_n: local, count: &cnt });
         }
         None => {
             library_header(app, ui, &cnt);
@@ -991,9 +991,17 @@ fn library_header(app: &LightcraftApp, ui: &mut egui::Ui, cnt: &str) -> Rect {
     hr
 }
 
+/// What a Local folder's header says about its photos.
+pub(super) enum FolderPhotos<'a> {
+    /// The grid: how many there are, and Add to My Photos for the `local_n` of `ids` not in the library.
+    Grid { ids: &'a [PhotoId], local_n: usize, count: &'a str },
+    /// The People view: how many it leaves out because they are not in the library.
+    People { local_n: usize },
+}
+
 /// The header of a Local folder view: the path as a breadcrumb (each part opens that folder),
-/// Include subfolders, Add to My Photos.
-fn folder_header(app: &mut LightcraftApp, ui: &mut egui::Ui, b: &lightcraft_engine::Browse, ids: &[PhotoId], local_n: usize, cnt: &str) -> Rect {
+/// Include subfolders, and what `photos` says.
+pub(super) fn folder_header(app: &mut LightcraftApp, ui: &mut egui::Ui, b: &lightcraft_engine::Browse, photos: &FolderPhotos) -> Rect {
     let t = Tokens::get(ui.ctx());
     // The path/count and actions need independent rows. The frame reserves the actual height,
     // including any wrapped actions, so the grid below never paints under the header.
@@ -1001,6 +1009,13 @@ fn folder_header(app: &mut LightcraftApp, ui: &mut egui::Ui, b: &lightcraft_engi
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
+            let cnt = match photos {
+                FolderPhotos::Grid { count, .. } => *count,
+                FolderPhotos::People { .. } => {
+                    folder_breadcrumbs(app, ui, &b.path);
+                    return;
+                }
+            };
             let count_w =
                 ui.painter().layout_no_wrap(cnt.to_owned(), t.font(12.5), t.text_dim).size().x.ceil().min((ui.available_width() * 0.45).floor());
             let path_w = (ui.available_width() - count_w - 8.0).max(0.0).floor();
@@ -1021,7 +1036,17 @@ fn folder_header(app: &mut LightcraftApp, ui: &mut egui::Ui, b: &lightcraft_engi
                 let _ = app.run("library.browse", json!({"path": b.path, "subfolders": sub}));
             }
             // Counted once per view (cached); the ids are only gathered on a click.
-            if local_n > 0 {
+            if let FolderPhotos::People { local_n } = photos
+                && *local_n > 0
+            {
+                let note = crate::i18n::tr_format!("Not in My Photos, so left out here: {n}", n = local_n);
+                let note = ui.add(egui::Label::new(egui::RichText::new(note).size(12.5).color(t.text_dim)).wrap());
+                register(ui, "people:leftOut", note.rect);
+                note.on_hover_text(crate::i18n::tr("People are listed for photos in your library. Add these from the grid to see who is in them."));
+            }
+            if let FolderPhotos::Grid { ids, local_n, .. } = photos
+                && *local_n > 0
+            {
                 let label = crate::i18n::tr_format!("Add {local_n} to My Photos", local_n = local_n);
                 let button =
                     ui.add(egui::Button::new(egui::RichText::new(label).font(t.semibold(11.5)).color(t.text)).wrap().min_size(vec2(37.0, 24.0)));
