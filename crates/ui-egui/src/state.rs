@@ -173,6 +173,10 @@ pub struct UiState {
     /// Go to Suggestions was pressed: the person's page scrolls to its "More" section on the next frame.
     #[serde(skip)]
     pub person_jump_more: bool,
+    /// The person page shows the whole library's faces, chosen while the view showed this ([`crate::people_scope`]):
+    /// showing another folder goes back to that folder's.
+    #[serde(skip)]
+    pub person_everywhere: Option<String>,
     /// The person page a photo in the loupe was opened from (`None`: the People view's unnamed faces), and that photo:
     /// Escape goes back there (not to the grid), also after stepping to other photos, until the loupe is left.
     #[serde(skip)]
@@ -648,6 +652,7 @@ impl Default for UiState {
             name_edit: None,
             person_page: None,
             person_jump_more: false,
+            person_everywhere: None,
             person_from: None,
             last_person: None,
             cull_burst: None,

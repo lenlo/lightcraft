@@ -1024,6 +1024,7 @@ fn person_more_selects_all_above_for_one_confirm() {
     let page = crate::panels::person::PersonPage {
         name: "Jane Doe".into(),
         total: 1,
+        in_library: 1,
         confirmed: vec![crate::panels::person::Face { photo: ids[0].0, index: 0, rect: region(None).rect, score: 0.0 }],
         more: ids[1..6]
             .iter()
@@ -1137,6 +1138,7 @@ fn suggestions_page(scores: &[f32]) -> (Headless, Vec<lightcraft_catalog::PhotoI
     let page = crate::panels::person::PersonPage {
         name: "Jane Doe".into(),
         total: 1,
+        in_library: 1,
         confirmed: vec![face(&ids[0], 0.0)],
         more: ids[1..].iter().zip(scores).map(|(id, s)| face(id, *s)).collect(),
         ready: true,
@@ -1212,6 +1214,7 @@ fn a_wrong_name_is_taken_off_confirmed_faces() {
     let page = |name: &str, confirmed: Vec<crate::panels::person::Face>, more: Vec<crate::panels::person::Face>| crate::panels::person::PersonPage {
         name: name.into(),
         total: confirmed.len(),
+        in_library: confirmed.len(),
         confirmed,
         more,
         ready: true,
@@ -1257,6 +1260,7 @@ fn go_to_suggestions_scrolls_past_their_own_faces() {
     let page = crate::panels::person::PersonPage {
         name: "Jane Doe".into(),
         total: confirmed.len(),
+        in_library: confirmed.len(),
         confirmed,
         more: vec![crate::panels::person::Face { photo: ids[1].0, index: 0, rect, score: 0.9 }],
         ready: true,

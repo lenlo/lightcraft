@@ -484,14 +484,17 @@ fn ui_commands_2(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Val
             Ok(json!({"people": people, "source": source}))
         }
         "view.person" => {
-            // {name}: one person's page in the People view: their faces, and the faces that look like them
+            // {name, everywhere?: false}: one person's page in the People view: their faces, and the faces that look like
+            // them, in the photos the view shows or (`everywhere`) in the whole library
             let Some(name) = p.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()) else {
                 return Some(Err("view.person: missing `name`".into()));
             };
             app.ui.view = ViewMode::People;
             app.ui.person_from = None;
             app.ui.person_page = Some(name.to_string());
-            Ok(json!({"person": name}))
+            let everywhere = p.get("everywhere").and_then(Value::as_bool).unwrap_or(false);
+            app.ui.person_everywhere = everywhere.then(|| crate::people_scope(&app.session));
+            Ok(json!({"person": name, "everywhere": everywhere}))
         }
         "view.survey" => {
             app.ui.view = ViewMode::Survey;

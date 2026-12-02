@@ -148,7 +148,7 @@ fn rename_person_asks_before_merging() {
     assert_eq!(stored(&h, ids[1])[0].as_deref(), Some("John Roe"));
 }
 
-/// A face opened from a person's page shows among that person's photos, not among the folder or album
+/// A face opened from a person's page of All Photos shows among that person's photos, not among the folder or album
 /// shown before; Escape still goes back to the page.
 #[test]
 fn a_face_opened_from_a_person_page_shows_among_their_photos() {
@@ -158,7 +158,7 @@ fn a_face_opened_from_a_person_page_shows_among_their_photos() {
     name_faces(&mut h, ids[1], vec![face(0.3, "Jane Doe")]);
     // what was shown last: a view with only a photo Jane isn't in
     h.app.session.execute("library.filter", &json!({"only": [ids[2].0]})).unwrap();
-    h.request("engine.execute", json!({"command": "view.person", "params": {"name": "Jane Doe"}}), T);
+    h.request("engine.execute", json!({"command": "view.person", "params": {"name": "Jane Doe", "everywhere": true}}), T);
     h.step();
     double_click(&mut h, &format!("person-face:{}:0", ids[0].0));
     assert_eq!(h.app.ui.view, crate::state::ViewMode::Detail);

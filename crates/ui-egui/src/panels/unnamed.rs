@@ -290,7 +290,7 @@ pub fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed, i: usize
             app.ui.unnamed_anchor = anchor;
             app.ui.unnamed_focus = false;
         }
-        super::person::open_in_its_folder(app, f.photo);
+        super::person::open_unnamed(app, f.photo);
         // Escape comes back to the faces
         app.ui.person_from = Some((None, f.photo));
     } else if resp.clicked() {
