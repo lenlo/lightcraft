@@ -72,6 +72,7 @@ pub const UI_COMMANDS: &[UiCommand] = &[
     ("view.survey", "Survey", Some("N"), "View"),
     ("view.people", "People", None, "View"),
     ("view.person", "Show Person", None, ""),
+    ("view.personPhotos", "Show Person's Photos", None, ""),
     ("view.faceBoxes", "Face Boxes", None, "View>Loupe Overlay"),
     ("view.focusPoint", "Focus Point", Some("Alt+F"), "View>Loupe Overlay"),
     ("view.zoomToFocus", "Zoom to Focus Point", None, "View>Loupe Overlay"),

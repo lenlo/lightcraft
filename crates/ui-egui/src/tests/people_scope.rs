@@ -279,6 +279,61 @@ fn looking_at_a_photo_keeps_the_album_a_persons_page_shows() {
     assert!(shows(&mut h, &tile(here)) && !shows(&mut h, &tile(there)), "still the album's faces");
 }
 
+/// Back (Escape) from a person's Show photos goes to their page as it was, also by way of a photo opened there; the
+/// person filter goes, and with All Photos the album comes back. Showing something else forgets the way back.
+#[test]
+fn back_from_show_photos_goes_to_the_persons_page() {
+    let mut h = demo();
+    let ids: Vec<PhotoId> = h.app.session.catalog.photos().map(|p| p.id).take(2).collect();
+    let (here, there) = (ids[0], ids[1]);
+    for id in [here, there] {
+        set_faces(&mut h, id, vec![face(0.1, Some("Ann"))]);
+    }
+    let a = exec(&mut h, "album.create", json!({"name": "Shoot"}))["id"].clone();
+    exec(&mut h, "album.addPhotos", json!({"id": a, "ids": [here.0]}));
+    exec(&mut h, "library.source", json!({"kind": "album", "id": a}));
+    let source = h.app.session.source;
+    let escape = |h: &mut Headless| {
+        h.request("ui.key", json!({"key": "escape"}), T);
+        h.step();
+        h.step();
+    };
+    let tile = |id: PhotoId| format!("person-face:{}:0", id.0);
+    exec(&mut h, "view.squareGrid", json!({}));
+    for everywhere in [false, true] {
+        exec(&mut h, "view.person", json!({"name": "Ann", "everywhere": everywhere}));
+        click(&mut h, "person:photos");
+        assert_eq!((h.app.ui.view, h.app.session.visible_cloned().len()), (ViewMode::SquareGrid, if everywhere { 2 } else { 1 }));
+        exec(&mut h, "view.detail", json!({}));
+        escape(&mut h);
+        assert_eq!(h.app.ui.view, ViewMode::SquareGrid, "a photo opened there goes back to the grid first");
+        exec(&mut h, "view.back", json!({}));
+        assert_eq!((h.app.ui.view, h.app.ui.person_page.as_deref()), (ViewMode::People, Some("Ann")));
+        assert_eq!((h.app.session.source, h.app.session.filter.person.as_deref()), (source, None));
+        assert_eq!((shows(&mut h, &tile(here)), shows(&mut h, &tile(there))), (true, everywhere), "the page as it was");
+    }
+    // narrowed further it is still theirs
+    click(&mut h, "person:here");
+    click(&mut h, "person:photos");
+    exec(&mut h, "library.filter", json!({"rating": 1}));
+    escape(&mut h);
+    assert_eq!((h.app.ui.view, h.app.session.filter.rating), (ViewMode::People, 1));
+    exec(&mut h, "library.filter", json!({"rating": 0}));
+    // renamed there, they keep the way back
+    exec(&mut h, "view.personPhotos", json!({"name": "Ann"}));
+    exec(&mut h, "faces.renamePerson", json!({"from": "Ann", "to": "Anna"}));
+    escape(&mut h);
+    assert_eq!((h.app.ui.view, h.app.ui.person_page.as_deref()), (ViewMode::People, Some("Anna")));
+    // another source, or no person: not theirs any more
+    for (command, params) in [("library.source", json!({"kind": "all"})), ("library.filter", json!({"person": null}))] {
+        exec(&mut h, "library.source", json!({"kind": "album", "id": a}));
+        exec(&mut h, "view.personPhotos", json!({"name": "Anna"}));
+        exec(&mut h, command, params);
+        escape(&mut h);
+        assert_eq!(h.app.ui.view, ViewMode::SquareGrid, "{command}");
+    }
+}
+
 /// Review of #2640: an unnamed face selected in one scope can't be named once the view's scope no longer holds it, also
 /// when the Name button is pressed in the very frame the scope changed (the naming bar used to read the selection
 /// before it was brought up to date).

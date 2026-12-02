@@ -181,6 +181,9 @@ pub struct UiState {
     /// Escape goes back there (not to the grid), also after stepping to other photos, until the loupe is left.
     #[serde(skip)]
     pub person_from: Option<(Option<String>, u64)>,
+    /// The grid shows a person's photos (Show photos on their page): the way back there.
+    #[serde(skip)]
+    pub person_photos: Option<crate::panels::person::PhotosOf>,
     /// The last person page left: the People view offers a way back to it next to its title.
     #[serde(skip)]
     pub last_person: Option<String>,
@@ -654,6 +657,7 @@ impl Default for UiState {
             person_jump_more: false,
             person_everywhere: None,
             person_from: None,
+            person_photos: None,
             last_person: None,
             cull_burst: None,
             cull_stack: false,

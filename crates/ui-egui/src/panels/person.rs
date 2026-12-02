@@ -72,6 +72,74 @@ fn narrowed(app: &LightcraftApp) -> bool {
     app.session.people_follow_source() || lightcraft_catalog::Filter { person: None, ..filter.clone() } != Default::default()
 }
 
+/// What the view shows before its filter bar: the source, and the folder a folder source shows.
+#[derive(Clone, Debug, PartialEq)]
+struct Place {
+    source: lightcraft_engine::LibrarySource,
+    browse: Option<lightcraft_engine::Browse>,
+    library_folder: Option<String>,
+}
+
+impl Place {
+    fn of(s: &lightcraft_engine::Session) -> Self {
+        Place { source: s.source, browse: s.browse.clone(), library_folder: s.library_folder.clone() }
+    }
+}
+
+/// A person's photos in the grid (Show photos), and how to get back to their page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PhotosOf {
+    /// As the filter names them: a rename changes both.
+    pub(crate) name: String,
+    library: u64,
+    here: Place,
+    /// The page showed the whole library's faces: the folder and filter it was opened in, put back on the way back.
+    before: Option<(Place, lightcraft_catalog::Filter)>,
+}
+
+impl PhotosOf {
+    /// Whether the view still shows this person's photos (maybe narrowed further).
+    pub(crate) fn shown(&self, s: &lightcraft_engine::Session) -> bool {
+        self.library == s.library_generation() && self.here == Place::of(s) && s.filter.person.as_deref() == Some(self.name.as_str())
+    }
+}
+
+/// `view.personPhotos {name, everywhere?}`: a person's photos in the grid, of the photos the view shows or (`everywhere`) of
+/// the whole library. Back (Escape) goes to their page.
+pub(crate) fn show_photos(app: &mut LightcraftApp, name: &str, everywhere: bool) -> Result<Value, String> {
+    let before = everywhere.then(|| (Place::of(&app.session), app.session.filter.clone()));
+    if everywhere {
+        app.run("library.clearFilter", json!({}))?;
+        app.run("library.source", json!({"kind": "all"}))?;
+    }
+    let shown = app.run("library.filter", json!({"person": name}))?;
+    app.ui.view = app.ui.grid();
+    app.ui.person_photos =
+        Some(PhotosOf { name: name.to_string(), library: app.session.library_generation(), here: Place::of(&app.session), before });
+    Ok(shown)
+}
+
+/// Back from a person's photos to their page as it was, without the person filter. Whether there was a page to go to.
+pub(crate) fn back_from_photos(app: &mut LightcraftApp) -> bool {
+    let Some(p) = app.ui.person_photos.take().filter(|p| p.shown(&app.session)) else { return false };
+    let everywhere = p.before.is_some();
+    let s = &mut app.session;
+    if let Some((place, filter)) = p.before {
+        // (an album deleted meanwhile: the library)
+        let gone = matches!(place.source, lightcraft_engine::LibrarySource::Album(a) if s.catalog.album(a).is_none());
+        s.source = if gone { lightcraft_engine::LibrarySource::All } else { place.source };
+        s.browse = place.browse;
+        s.library_folder = place.library_folder;
+        s.filter = filter;
+    }
+    s.filter.person = None;
+    s.keep_active_in_view();
+    app.ui.view = crate::state::ViewMode::People;
+    app.ui.person_page = Some(p.name);
+    app.ui.person_everywhere = everywhere.then(|| crate::people_scope(&app.session));
+    true
+}
+
 /// What the page's faces are from: the photos the view shows ([`crate::people_scope`]), or `None`, the whole library.
 fn scope(app: &LightcraftApp) -> Option<String> {
     if !narrowed(app) {
@@ -454,13 +522,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
             register(ui, "person:photos", photos.rect);
             if photos.clicked() {
                 // the photos the page is about: the whole library's when it shows those
-                if narrowed(app) && scope(app).is_none() {
-                    let _ = app.run("library.clearFilter", json!({}));
-                    let _ = app.run("library.source", json!({"kind": "all"}));
-                }
-                let _ = app.run("library.filter", json!({"person": shown_name}));
-                // (from the People view, the grid toggle goes back to the grid last on show)
-                let _ = app.run("view.gridToggle", json!({}));
+                let everywhere = narrowed(app) && scope(app).is_none();
+                let _ = app.run("view.personPhotos", json!({"name": shown_name, "everywhere": everywhere}));
             }
         });
     });

@@ -496,6 +496,13 @@ fn ui_commands_2(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Val
             app.ui.person_everywhere = everywhere.then(|| crate::people_scope(&app.session));
             Ok(json!({"person": name, "everywhere": everywhere}))
         }
+        "view.personPhotos" => {
+            // {name, everywhere?: false}: their photos in the grid; Back goes to their page
+            let Some(name) = p.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()) else {
+                return Some(Err("view.personPhotos: missing `name`".into()));
+            };
+            crate::panels::person::show_photos(app, name, p.get("everywhere").and_then(Value::as_bool).unwrap_or(false))
+        }
         "view.survey" => {
             app.ui.view = ViewMode::Survey;
             Ok(json!({"photos": crate::panels::compare::survey_photos(app).len()}))
@@ -1733,6 +1740,9 @@ fn view_back_command(app: &mut LightcraftApp, ctx: &egui::Context) -> Result<Val
             }
             _ => app.ui.view = app.ui.grid(),
         }
+    } else if app.ui.view.is_grid() {
+        // a person's photos (Show photos) go back to their page; any other grid stays
+        crate::panels::person::back_from_photos(app);
     }
     Ok(Value::Null)
 }
