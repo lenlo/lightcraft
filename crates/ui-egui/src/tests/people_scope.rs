@@ -152,6 +152,59 @@ fn a_browsed_folder_lists_the_people_of_its_library_photos() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// In a browsed folder the People view has the grid's folder bar: the path (a part of it opens that folder), Include
+/// subfolders, and how many photos are left out because they are not in the library. Using it stays in People. Other
+/// sources, and a person's page, have none.
+#[test]
+fn a_browsed_folder_shows_its_path_and_include_subfolders() {
+    let mut h = demo();
+    let dir = std::env::temp_dir().join(format!("lc-ui-people-bar-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let sub = dir.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    let o = lightcraft_engine::export::ExportOptions { format: lightcraft_engine::export::ExportFormat::Png, ..Default::default() };
+    for (i, d) in [&dir, &sub].into_iter().enumerate() {
+        let img = lightcraft_raster::Rgba8::from_fn(24, 16, |x, y| [(x * 9) as u8, (y * 12) as u8, 90 * i as u8, 255]);
+        std::fs::write(d.join(format!("p{i}.png")), lightcraft_engine::export::encode_image(&img, &o).unwrap()).unwrap();
+    }
+    // both in the library, with someone in each
+    exec(&mut h, "library.browse", json!({"path": dir.to_string_lossy(), "subfolders": true}));
+    let vis = h.app.session.visible_cloned();
+    assert_eq!(vis.len(), 2);
+    let deep = |h: &Headless, id: PhotoId| h.app.session.catalog.photo(id).is_some_and(|p| p.file_name == "p1.png");
+    let (top, below) = if deep(&h, vis[0]) { (vis[1], vis[0]) } else { (vis[0], vis[1]) };
+    exec(&mut h, "photo.addToLibrary", json!({"ids": [top.0]}));
+    set_faces(&mut h, top, vec![face(0.1, Some("Ann"))]);
+    set_faces(&mut h, below, vec![face(0.1, Some("Bea"))]);
+    exec(&mut h, "view.people", json!({}));
+    assert!(shows(&mut h, "grid:folderHeader") && !shows(&mut h, "button:addToLibrary"));
+    assert!(shows(&mut h, "people:leftOut") && !shows(&mut h, "person:Bea"), "one is only browsed, and the bar says so");
+    exec(&mut h, "photo.addToLibrary", json!({"ids": [below.0]}));
+    assert!(!shows(&mut h, "people:leftOut") && shows(&mut h, "person:Ann") && shows(&mut h, "person:Bea"));
+    // without subfolders only the folder's own
+    click(&mut h, "check:includeSubfolders");
+    h.settle(SETTLE);
+    h.step();
+    assert_eq!((h.app.ui.view, h.app.session.browse.as_ref().map(|b| b.subfolders)), (ViewMode::People, Some(false)));
+    assert!(shows(&mut h, "person:Ann") && !shows(&mut h, "person:Bea"));
+    // a part of the path opens that folder, and People stays
+    exec(&mut h, "library.browse", json!({"path": sub.to_string_lossy()}));
+    assert!(shows(&mut h, "person:Bea") && !shows(&mut h, "person:Ann"));
+    let path = h.app.session.browse.clone().unwrap().path;
+    let parent = crate::panels::grid::crumbs(&path).len() - 2;
+    click(&mut h, &format!("crumb:{parent}"));
+    h.settle(SETTLE);
+    h.step();
+    assert_eq!(h.app.ui.view, ViewMode::People);
+    assert!(shows(&mut h, "person:Ann") && !shows(&mut h, "person:Bea"));
+    click(&mut h, "person:Ann");
+    assert!(!shows(&mut h, "grid:folderHeader"), "a person's page looks at the library");
+    exec(&mut h, "library.source", json!({"kind": "picks"}));
+    exec(&mut h, "view.people", json!({}));
+    assert!(!shows(&mut h, "grid:folderHeader") && shows(&mut h, "people:source"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Review of #2640: an unnamed face selected in one scope can't be named once the view's scope no longer holds it, also
 /// when the Name button is pressed in the very frame the scope changed (the naming bar used to read the selection
 /// before it was brought up to date).

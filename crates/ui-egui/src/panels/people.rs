@@ -63,13 +63,20 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
     let now = ui.input(|i| i.time);
     let thumb = app.ui.thumb_size;
+    // a Local folder: its path and Include subfolders, as in the grid (read before the list: a click browses elsewhere)
+    let folder = app.session.browse.clone().filter(|_| app.session.source == lightcraft_engine::LibrarySource::Folder);
+    if let Some(b) = &folder {
+        let (generation, ids) = app.session.visible_shared();
+        let local_n = app.caches.grid.local(&app.session.catalog, &ids, generation);
+        super::grid::folder_header(app, ui, b, &super::grid::FolderPhotos::People { local_n });
+    }
     let people = app.caches.people(&app.session);
     let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER_H), Sense::hover());
     let title =
         ui.painter().text(pos2(head.left() + PAD, head.center().y), Align2::LEFT_CENTER, crate::i18n::tr("Named People"), t.semibold(15.0), t.text);
     // the source they come from, when the view shows a part of the library (an album, a folder, Picks…)
     let narrowed = app.session.people_follow_source();
-    let title = if narrowed {
+    let title = if narrowed && folder.is_none() {
         let source = fit(ui.painter(), &crate::i18n::source_title(&app.session), t.font(13.0), 260.0);
         let r = ui.painter().text(pos2(title.right() + 8.0, head.center().y), Align2::LEFT_CENTER, format!("· {source}"), t.font(13.0), t.text_dim);
         register(ui, "people:source", r);
