@@ -8,18 +8,22 @@
 
 use std::sync::Arc;
 
-use egui::{Align2, Color32, Rect, RichText, Sense, Stroke, StrokeKind, pos2, vec2};
+use craft::ui::buttons::Button;
+use craft::ui::contract::{Props, Show};
+
+use egui::{Align2, Color32, Rect, RichText, Stroke, StrokeKind, pos2, vec2};
 use serde_json::{Value, json};
 
 use crate::LightcraftApp;
 use crate::theme::Tokens;
-use crate::widgets::register;
 
 /// One unnamed face: which photo and region, the box to show it by, and a suggested name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UnnamedFace {
     pub photo: u64,
     pub index: usize,
+    /// The region's own box, which says whether `index` is still the same face after a new detection.
+    pub rect: lightcraft_geom::Rect,
     pub view: lightcraft_geom::Rect,
     pub suggestion: Option<String>,
 }
@@ -44,6 +48,7 @@ fn face_of(v: &Value) -> Option<UnnamedFace> {
     Some(UnnamedFace {
         photo: v["photo"].as_u64()?,
         index: usize::try_from(v["index"].as_u64()?).ok()?,
+        rect: rect_of(&v["rect"])?,
         view: rect_of(&v["view"]).or_else(|| rect_of(&v["rect"]))?,
         suggestion: v["suggestion"]["name"].as_str().map(str::to_string),
     })
@@ -73,17 +78,28 @@ pub fn faces(app: &mut LightcraftApp, now: f64) -> Arc<Unnamed> {
     }
     let v = app.session.execute("faces.unnamed", &json!({"scope": "view"})).unwrap_or(Value::Null);
     let list = Arc::new(parse(&v));
-    // what was selected and has since been named (or removed) is no longer selected
-    let present: std::collections::HashSet<(u64, usize)> = list.faces.iter().map(|f| (f.photo, f.index)).collect();
-    app.ui.unnamed_selected.retain(|k| present.contains(k));
+    // what was selected and has since been named or removed, or replaced (a new detection reuses its number), is no
+    // longer selected, nor where a Shift-click range starts
+    let rects = |l: &Unnamed| l.faces.iter().map(|f| ((f.photo, f.index), f.rect)).collect::<std::collections::HashMap<_, _>>();
+    let old = app.caches.unnamed.as_ref().map(|c| rects(&c.4)).unwrap_or_default();
+    let new = rects(&list);
+    let same = |k: &(u64, usize)| new.get(k).is_some_and(|r| old.get(k).is_none_or(|o| o == r));
+    app.ui.unnamed_selected.retain(same);
+    app.ui.unnamed_anchor = app.ui.unnamed_anchor.filter(same);
+    if let Some(before) = &mut app.ui.unnamed_before_click {
+        before.selected.retain(same);
+        before.anchor = before.anchor.filter(same);
+    }
     app.caches.unnamed = Some((rev, scope, indexed, now, list.clone()));
     list
 }
 
-/// A click on face number `i` of `list`: select it (or deselect it), or with Shift every face from the last one clicked.
+/// A click on face number `i` of `list`: select it (or deselect it), or with Shift every face from the last one clicked,
+/// where it is now; if that one is gone, a Shift-click selects as a click does.
 fn click(app: &mut LightcraftApp, list: &Unnamed, i: usize, shift: bool) {
     let Some(f) = list.faces.get(i) else { return };
-    match app.ui.unnamed_anchor.filter(|_| shift) {
+    let anchor = app.ui.unnamed_anchor.filter(|_| shift).and_then(|k| list.faces.iter().position(|g| (g.photo, g.index) == k));
+    match anchor {
         Some(a) => {
             for f in list.faces.get(a.min(i)..=a.max(i)).unwrap_or_default() {
                 app.ui.unnamed_selected.insert((f.photo, f.index));
@@ -94,7 +110,7 @@ fn click(app: &mut LightcraftApp, list: &Unnamed, i: usize, shift: bool) {
             if !app.ui.unnamed_selected.remove(&key) {
                 app.ui.unnamed_selected.insert(key);
             }
-            app.ui.unnamed_anchor = Some(i);
+            app.ui.unnamed_anchor = Some(key);
         }
     }
     // typing goes to the name box at once
@@ -135,6 +151,8 @@ pub fn naming_bar(app: &mut LightcraftApp, ui: &mut egui::Ui, any: bool) {
     };
     let mut submit: Option<String> = None;
     let mut clear = false;
+    // Measuring must not publish targets or apply an action before the real pass.
+    let real = !ui.is_sizing_pass() && !craft::ui::runtime::measure::active(ui.ctx());
     ui.horizontal(|ui| {
         ui.set_height(super::person::bar_height(ui));
         ui.add_space(super::people::PAD - 4.0);
@@ -144,7 +162,7 @@ pub fn naming_bar(app: &mut LightcraftApp, ui: &mut egui::Ui, any: bool) {
         let field = crate::text_field::TextField::singleline("field:unnamedName", &mut app.ui.unnamed_name).hint(hint).width(240.0).show(ui);
         let edit = &field.response;
         if std::mem::take(&mut app.ui.unnamed_focus) {
-            edit.request_focus();
+            crate::text_field::focus_id(ui.ctx(), edit.id);
         }
         let typed = app.ui.unnamed_name.trim().to_string();
         let chosen = if typed.is_empty() { suggested.clone().unwrap_or_default() } else { typed.clone() };
@@ -152,14 +170,18 @@ pub fn naming_bar(app: &mut LightcraftApp, ui: &mut egui::Ui, any: bool) {
             submit = Some(chosen.clone());
         }
         let label = if n == 1 { "Name face".to_string() } else { format!("Name {n} faces") };
-        let b = ui.add_enabled(!chosen.is_empty(), egui::Button::new(label));
-        register(ui, "unnamed:name", b.rect);
-        if b.clicked() {
+        let b = Button::new(label).id_salt("unnamed:name").enabled(!chosen.is_empty()).show(ui);
+        if real {
+            crate::widgets::register_response("unnamed:name", b.response.rect, &b.response);
+        }
+        if real && b.clicked() {
             submit = Some(chosen);
         }
-        let c = ui.button(crate::i18n::tr("Clear"));
-        register(ui, "unnamed:clear", c.rect);
-        clear = c.clicked() || field.cancelled();
+        let c = Button::new(crate::i18n::tr("Clear")).id_salt("unnamed:clear").show(ui);
+        if real {
+            crate::widgets::register_response("unnamed:clear", c.response.rect, &c.response);
+        }
+        clear = real && (c.clicked() || field.cancelled());
     });
     // the people already named, matching what is typed (a click names the faces)
     let typed = app.ui.unnamed_name.trim().to_lowercase();
@@ -170,9 +192,11 @@ pub fn naming_bar(app: &mut LightcraftApp, ui: &mut egui::Ui, any: bool) {
             ui.horizontal(|ui| {
                 ui.add_space(super::people::PAD - 4.0);
                 for p in matching {
-                    let b = ui.add(egui::Button::new(RichText::new(p.as_str()).color(t.text_label)).frame(false));
-                    register(ui, format!("unnamed:pick:{p}"), b.rect);
-                    if b.clicked() {
+                    let b = Button::new(p.clone()).id_salt(("unnamed-pick", p)).variant(craft::theme::Variant::GHOST).show(ui);
+                    if real {
+                        crate::widgets::register_response(format!("unnamed:pick:{p}"), b.response.rect, &b.response);
+                    }
+                    if real && b.clicked() {
                         submit = Some(p.clone());
                     }
                 }
@@ -194,6 +218,7 @@ pub fn naming_bar(app: &mut LightcraftApp, ui: &mut egui::Ui, any: bool) {
 /// The heading of the section, at `at`, and what it says about where the faces come from.
 pub fn section_header(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed, at: egui::Pos2, right: f32) {
     let t = Tokens::get(ui.ctx());
+    let real = !ui.is_sizing_pass() && !craft::ui::runtime::measure::active(ui.ctx());
     let count = if list.total > list.faces.len() { format!("{} of {}", list.faces.len(), list.total) } else { list.total.to_string() };
     let p = ui.painter();
     p.text(at, Align2::LEFT_CENTER, "Unnamed faces", t.semibold(15.0), t.text);
@@ -212,17 +237,21 @@ pub fn section_header(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed
     p.text(pos2(at.x, at.y + 24.0), Align2::LEFT_CENTER, sub, t.font(12.0), t.text_dim);
     if !list.ready && list.faces.is_empty() {
         let r = Rect::from_min_size(pos2(at.x, at.y + 38.0), vec2(120.0, 22.0));
-        let b = ui.put(r, egui::Button::new(crate::i18n::tr("Open Settings")));
-        register(ui, "unnamed:openSettings", b.rect);
-        if b.clicked() {
+        let b = Button::new(crate::i18n::tr("Open Settings")).id_salt("unnamed:openSettings").show_at(ui, r);
+        if real {
+            crate::widgets::register_response("unnamed:openSettings", b.response.rect, &b.response);
+        }
+        if real && b.clicked() {
             let _ = app.run("app.settings", json!({"tab": "faces"}));
         }
     } else if !list.faces.is_empty() {
         let r = Rect::from_min_size(pos2(right - 130.0, at.y + 12.0), vec2(130.0, 22.0));
         let all = app.ui.unnamed_selected.len() == list.faces.len();
-        let b = ui.put(r, egui::Button::new(crate::i18n::tr(if all { "Select none" } else { "Select all" })));
-        register(ui, "unnamed:selectAll", b.rect);
-        if b.clicked() {
+        let b = Button::new(crate::i18n::tr(if all { "Select none" } else { "Select all" })).id_salt("unnamed:selectAll").show_at(ui, r);
+        if real {
+            crate::widgets::register_response("unnamed:selectAll", b.response.rect, &b.response);
+        }
+        if real && b.clicked() {
             app.ui.unnamed_selected.clear();
             if !all {
                 app.ui.unnamed_selected.extend(list.faces.iter().map(|f| (f.photo, f.index)));
@@ -237,16 +266,33 @@ pub fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed, i: usize
     let t = Tokens::get(ui.ctx());
     let key = (f.photo, f.index);
     let selected = app.ui.unnamed_selected.contains(&key);
-    let resp = ui.interact(r, egui::Id::unique(("unnamed-face", f.photo, f.index)), Sense::click());
-    crate::widgets::announce_selected(&resp, crate::i18n::tr("Unnamed face"), selected);
-    register(ui, format!("unnamed-face:{}:{}", f.photo, f.index), r);
+    // the targets paint their focus rings as they are shown: the picture goes under them (see `HitArea::face_under_ring`)
+    let under = craft::ui::primitives::PaintSlot::reserve(ui.painter());
+    let host = super::detail::host::target(
+        ui,
+        ("unnamed-face", f.photo, f.index),
+        r,
+        super::detail::host::Target::new(crate::i18n::tr("Unnamed face")).selected(selected).own_return(),
+    );
+    let real = super::detail::host::live(ui);
+    if real {
+        crate::widgets::register_response(format!("unnamed-face:{}:{}", f.photo, f.index), r, &host);
+    }
     // a suggested name along the bottom: a click accepts it for this face (added after the tile, so it wins there)
     let strip = Rect::from_min_max(pos2(r.left(), r.bottom() - 20.0), r.right_bottom());
-    let accept = f.suggestion.as_ref().map(|_| ui.interact(strip, egui::Id::unique(("unnamed-accept", f.photo, f.index)), Sense::click()));
-    if let Some(a) = &accept {
-        register(ui, format!("unnamed-accept:{}:{}", f.photo, f.index), a.rect);
+    let accept = f.suggestion.as_ref().map(|who| {
+        super::detail::host::target(
+            ui,
+            ("unnamed-accept", f.photo, f.index),
+            strip,
+            super::detail::host::Target::new(format!("Name this face {who}")).tooltip(format!("Name this face {who}")),
+        )
+    });
+    if real && let Some(a) = &accept {
+        crate::widgets::register_response(format!("unnamed-accept:{}:{}", f.photo, f.index), strip, a);
     }
-    let hovered = resp.hovered() || accept.as_ref().is_some_and(|a| a.hovered());
+    let hovered = host.hovered() || accept.as_ref().is_some_and(|a| a.hovered());
+    let after = craft::ui::primitives::PaintSlot::reserve(ui.painter());
     let p = ui.painter();
     p.rect_filled(r, 3.0, t.canvas);
     if let Some(job) = app.session.face_job(lightcraft_catalog::PhotoId(f.photo), f.view, (r.width() * ppp).ceil() as usize)
@@ -255,54 +301,63 @@ pub fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed, i: usize
         p.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
     if selected {
-        p.rect_filled(r, 3.0, Color32::from_rgba_unmultiplied(70, 130, 255, 55));
-        p.rect_stroke(r, 3.0, Stroke::new(2.0, Color32::from_rgb(110, 160, 255)), StrokeKind::Inside);
-        super::person::selection_check(p, r, true);
-    } else if hovered || resp.has_focus() {
+        p.rect_filled(r, 3.0, t.face_selected_tint);
+        p.rect_stroke(r, 3.0, Stroke::new(2.0, t.face_selected_edge), StrokeKind::Inside);
+        super::person::selection_check(p, &t, r, true);
+    } else if hovered || host.has_focus() {
         p.rect_stroke(r, 3.0, Stroke::new(1.0, Color32::WHITE), StrokeKind::Inside);
         // what a click does: the selection's check, dark, and blue while the pointer is on it, as on a person's page
-        super::person::selection_check(p, r, super::person::pointing_at_check(ui, &resp, r));
-    }
-    if resp.has_focus() {
-        crate::widgets::focus_ring(p, r.expand(2.0), &t);
+        super::person::selection_check(p, &t, r, super::person::pointing_at_check(ui, &host, r));
     }
     if let Some(name) = &f.suggestion {
         p.rect_filled(strip, 0.0, Color32::from_black_alpha(165));
         let label = super::people::fit(p, name, t.font(11.5), r.width() - 18.0);
         p.text(pos2(r.left() + 5.0, strip.center().y), Align2::LEFT_CENTER, format!("{label}?"), t.font(11.5), Color32::from_gray(225));
     }
+    under.extend(ui.ctx(), after.take_after(ui.ctx()));
     if let (Some(a), Some(who)) = (&accept, &f.suggestion)
-        && a.clone().on_hover_text(format!("Name this face {who}")).clicked()
+        && a.clicked()
     {
         name(app, &[key], who);
         return;
     }
     // a double click (or Return) opens the photo, among the photos of its own folder, as in the grid; its second click
     // must not undo the first one's selection
-    let returned = resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-    if resp.double_clicked() || returned {
+    let returned = host.returned();
+    if host.double_clicked() || returned {
         // looking at a face doesn't change what is selected: undo what the double click's first click did
         if !returned
-            && let Some((clicked, selected, anchor)) = app.ui.unnamed_before_click.take()
-            && clicked == key
+            && let Some(before) = app.ui.unnamed_before_click.take()
+            && before.face == key
         {
-            app.ui.unnamed_selected = selected;
-            app.ui.unnamed_anchor = anchor;
+            // only the faces still unnamed: one may have been named (or removed) since the first click
+            app.ui.unnamed_selected = list.faces.iter().map(|f| (f.photo, f.index)).filter(|k| before.selected.contains(k)).collect();
+            app.ui.unnamed_anchor = before.anchor;
+            app.ui.unnamed_name = before.name;
             app.ui.unnamed_focus = false;
         }
         super::person::open_unnamed(app, f.photo);
         // Escape comes back to the faces
         app.ui.person_from = Some((None, f.photo));
-    } else if resp.clicked() {
+    } else if host.clicked() {
         let shift = ui.input(|i| i.modifiers.shift);
-        app.ui.unnamed_before_click = Some((key, app.ui.unnamed_selected.clone(), app.ui.unnamed_anchor));
+        app.ui.unnamed_before_click = Some(crate::state::UnnamedBeforeClick {
+            face: key,
+            selected: app.ui.unnamed_selected.clone(),
+            anchor: app.ui.unnamed_anchor,
+            name: app.ui.unnamed_name.clone(),
+        });
         click(app, list, i, shift);
         // Space on the focused face keeps the keyboard there, to go on to the next one; a mouse click goes to the name
-        if ui.input(|i| i.key_pressed(egui::Key::Space)) {
+        if host.by_key() {
             app.ui.unnamed_focus = false;
         }
     }
 }
+
+#[cfg(test)]
+#[path = "unnamed_faces_port_tests.rs"]
+mod unnamed_faces_port_tests;
 
 #[cfg(test)]
 mod tests {
