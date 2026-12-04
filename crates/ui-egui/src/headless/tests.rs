@@ -707,6 +707,77 @@ fn naming_a_face_in_the_loupe() {
     assert!(h.app.ui.name_edit.is_none());
 }
 
+/// A face the detector missed: Add Face Box puts a box on the photo, inside it, with its name box open, and the
+/// name typed there names that face.
+#[test]
+fn adding_a_face_box_by_hand_and_naming_it() {
+    use crate::state::NameEdit;
+    use lightcraft_catalog::Op;
+    let mut h = demo([1400.0, 900.0]);
+    let t = Duration::from_secs(10);
+    let id = h.app.session.active().unwrap();
+    let mut meta = h.app.session.catalog.photo(id).unwrap().meta.clone();
+    meta.regions.clear();
+    h.app.session.commit("setup", Op::SetMeta { id, meta: Box::new(meta) }).unwrap();
+    h.app.ui.face_boxes = false;
+    let undo = h.app.session.undo.len();
+    let r = h.request("engine.execute", json!({"command": "photo.addFaceBox", "params": {}}), t);
+    assert_eq!(r["ok"], true, "{r}");
+    let regions = h.app.session.catalog.photo(id).unwrap().meta.regions.clone();
+    assert_eq!(regions.len(), 1);
+    let b = regions[0].rect;
+    assert!(0.0 < b.x0 && b.x0 < b.x1 && b.x1 < 1.0 && 0.0 < b.y0 && b.y0 < b.y1 && b.y1 < 1.0, "{b:?}");
+    assert_eq!(regions[0].kind, lightcraft_meta::RegionKind::Face);
+    assert!(h.app.ui.face_boxes, "the new box is shown");
+    assert!(matches!(&h.app.ui.name_edit, Some(NameEdit { index: 0, .. })), "{:?}", h.app.ui.name_edit);
+    h.settle(SETTLE);
+    h.step();
+    h.request("ui.text", json!({"text": "Ann"}), t);
+    h.step();
+    h.request("ui.key", json!({"key": "enter"}), t);
+    h.step();
+    h.step();
+    assert_eq!(h.app.session.catalog.photo(id).unwrap().meta.regions[0].name.as_deref(), Some("Ann"));
+    assert_eq!(h.app.session.undo.len(), undo + 2, "adding and naming are an undo step each");
+}
+
+/// A face box too small to hold its × still has one, beside it, and it removes the box; of two overlapping boxes,
+/// the one the pointer is on (the smaller) is the one its controls act on.
+#[test]
+fn a_small_or_covered_face_box_can_be_removed() {
+    use lightcraft_catalog::Op;
+    let mut h = demo([1400.0, 900.0]);
+    let t = Duration::from_secs(10);
+    let id = h.app.session.active().unwrap();
+    let face = |x0, y0, x1, y1, name: &str| lightcraft_meta::Region {
+        rect: lightcraft_geom::Rect { x0, y0, x1, y1 },
+        kind: lightcraft_meta::RegionKind::Face,
+        name: Some(name.into()),
+        description: None,
+    };
+    let mut meta = h.app.session.catalog.photo(id).unwrap().meta.clone();
+    // a big box, a tiny one inside it, and a tiny one on its own
+    meta.regions = vec![face(0.2, 0.2, 0.6, 0.7, "Big"), face(0.40, 0.40, 0.41, 0.41, "Inside"), face(0.80, 0.30, 0.81, 0.31, "Small")];
+    h.app.session.commit("setup", Op::SetMeta { id, meta: Box::new(meta) }).unwrap();
+    h.request("ui.set", json!({"view": "detail", "right": "none"}), t);
+    h.app.ui.face_boxes = true;
+    h.settle(SETTLE);
+    let names =
+        |h: &Headless| -> Vec<String> { h.app.session.catalog.photo(id).unwrap().meta.regions.iter().filter_map(|r| r.name.clone()).collect() };
+    for (x, y, gone) in [(0.805, 0.305, "Small"), (0.405, 0.405, "Inside")] {
+        h.request("ui.pointer", json!({"events": [{"kind": "move", "x": x, "y": y}]}), t);
+        h.step();
+        h.step();
+        let index = names(&h).iter().position(|n| n == gone).unwrap();
+        let r = h.request("ui.clickWidget", json!({"id": format!("regionRemove:{index}")}), t);
+        assert_eq!(r["ok"], true, "{gone}: {r}");
+        h.step();
+        h.step();
+        assert!(!names(&h).iter().any(|n| n == gone), "{gone} is still there: {:?}", names(&h));
+    }
+    assert_eq!(names(&h), ["Big"]);
+}
+
 /// Adding a face model: the dialog shows the file's terms, the model is installed only once they are
 /// accepted, and a file LightCraft cannot use only says why.
 #[test]
