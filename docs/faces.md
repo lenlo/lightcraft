@@ -318,7 +318,7 @@ album, Picks, Recently Added…), whose name follows the **Named People** title,
 rating, a keyword…; a person filter aside). Show a shoot's folder to name the faces in it. All Photos, Missing Photos and
 Recently Deleted list everyone in the library, and a file only browsed in a folder holds no one until it is added to the
 library. In a Local folder People has the grid's folder bar: its path, **Include subfolders**, and how many photos are left
-out because they are not in the library. A person's page shows their faces, and the ones that look like them, in those photos too; its **All Photos** switch shows
+out because they are not in the library. A person's page shows their faces, and the ones that look like them, in those photos too; **All Photos** in the list after the face count shows
 the whole library's. Rename Person and the suggested names always look at the whole library.
 
 Right-click a person's card, or use **Rename Person…** on their page, to rename every face of that person in the library

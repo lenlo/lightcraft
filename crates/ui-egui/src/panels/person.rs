@@ -8,8 +8,11 @@
 
 use std::sync::Arc;
 
+use craft::theme::{ControlSize, Variant};
 use craft::ui::buttons::Button;
-use craft::ui::contract::{Props as _, Show as _};
+use craft::ui::contract::{Props as _, Show as _, ShowContainer as _, Trigger};
+use craft::ui::controls::disclosure::DisclosureGlyph;
+use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::primitives::IconSpec;
 use egui::{Align2, Color32, Rect, RichText, Sense, Stroke, StrokeKind, pos2, vec2};
 use serde_json::{Value, json};
@@ -323,22 +326,61 @@ fn select(app: &mut LightcraftApp, more: &[&Face], i: usize, shift: bool) {
     }
 }
 
-/// A button of the page, registered as `id` (measurement must not publish automation targets); `selected` for a choice
-/// that is on or off. Whether it was clicked.
-fn button(ui: &mut egui::Ui, label: impl Into<String>, id: &'static str, tip: impl Into<String>, selected: Option<bool>) -> bool {
+/// A button of the page, registered as `id` (measurement must not publish automation targets). Whether it was clicked.
+fn button(ui: &mut egui::Ui, label: impl Into<String>, id: &'static str, tip: impl Into<String>) -> bool {
+    show_button(ui, Button::new(label.into()), id, tip)
+}
+
+/// A [`button`] of the page's header, flat as the filter bar's are.
+fn flat_button(ui: &mut egui::Ui, label: impl Into<String>, id: &'static str, tip: impl Into<String>) -> bool {
+    show_button(ui, Button::new(label.into()).variant(Variant::GHOST).size(ControlSize::Sm), id, tip)
+}
+
+fn show_button(ui: &mut egui::Ui, button: Button<'_>, id: &'static str, tip: impl Into<String>) -> bool {
     let (tip, real) = (tip.into(), host::live(ui));
-    let mut b = Button::new(label.into()).id_salt(id);
+    let mut b = button.id_salt(id);
     if !tip.is_empty() {
         b = b.tooltip(tip);
-    }
-    if let Some(on) = selected {
-        b = b.selected(on);
     }
     let b = b.show(ui);
     if real {
         register_response(id, b.response.rect, &b.response);
     }
     real && b.clicked()
+}
+
+/// The list of where the page's faces are from: the photos the view shows (`here`) or the whole library, a flat
+/// dropdown as the filter bar's. The one picked: whether it is the whole library.
+fn faces_from(ui: &mut egui::Ui, here: &str, everywhere: bool) -> Option<bool> {
+    let all = crate::i18n::tr("All Photos");
+    let face = Button::new(if everywhere { all } else { here }.to_owned())
+        .id_salt("person:faces-from")
+        .variant(Variant::GHOST)
+        .size(ControlSize::Sm)
+        .trailing_icon(DisclosureGlyph::dropdown())
+        .tooltip(crate::i18n::tr("Show their faces in the photos of this view, or in the whole library"))
+        .show(ui)
+        .response;
+    if !host::live(ui) {
+        return None;
+    }
+    register_response("dropdown:personFaces", face.rect, &face);
+    let mut picked = None;
+    // not a value menu: the one shown has a check mark
+    Menu::new(crate::i18n::tr("Faces from")).id_salt("person:faces-from-menu").opened_by(&face, Trigger::Click).show(ui, |ui, _| {
+        for (label, key, value) in [(here, "here", false), (all, "everywhere", true)] {
+            let row = MenuItem::new(label.replace('&', "&&")).id_salt(key).entry_checked(value == everywhere);
+            let row = if value == everywhere { row.default_stop() } else { row };
+            let out = row.show(ui);
+            if host::live(ui) {
+                register_response(format!("personFaces:{key}"), out.response.rect, &out.response);
+                if out.ran {
+                    picked = Some(value);
+                }
+            }
+        }
+    });
+    picked.filter(|_| ui.is_enabled())
 }
 
 /// The bar shown while confirmed faces are selected: how many, "Not {name}" (takes the name off them as one undo step
@@ -358,8 +400,8 @@ fn confirmed_bar(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str, confirm
             if n == 1 { crate::i18n::tr("1 face selected").to_string() } else { crate::i18n::tr_format!("{count} faces selected", count = n) };
         ui.label(RichText::new(count).color(t.text));
         let tip = crate::i18n::tr_format!("Take the name {name} off these faces; they are not suggested as {name} again this session", name = name);
-        remove = button(ui, crate::i18n::tr_format!("Not {name}", name = name), "person:notPerson", tip, None);
-        clear = button(ui, crate::i18n::tr("Clear"), "person:clearSelected", "", None);
+        remove = button(ui, crate::i18n::tr_format!("Not {name}", name = name), "person:notPerson", tip);
+        clear = button(ui, crate::i18n::tr("Clear"), "person:clearSelected", "");
     });
     ui.add_space(4.0);
     if remove {
@@ -453,9 +495,9 @@ fn selection_bar(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str, more: &
         } else {
             crate::i18n::tr_format!("Confirm {count} as {name}", count = n, name = name)
         };
-        confirm = button(ui, label, "person:confirmSelected", "", None);
-        hide = button(ui, crate::i18n::tr("Hide"), "person:hideSelected", crate::i18n::tr("Hide these suggestions for this session"), None);
-        clear = button(ui, crate::i18n::tr("Clear"), "person:clearSelected", "", None);
+        confirm = button(ui, label, "person:confirmSelected", "");
+        hide = button(ui, crate::i18n::tr("Hide"), "person:hideSelected", crate::i18n::tr("Hide these suggestions for this session"));
+        clear = button(ui, crate::i18n::tr("Clear"), "person:clearSelected", "");
     });
     ui.add_space(4.0);
     if confirm {
@@ -488,6 +530,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
         ui.add_space(PAD - 4.0);
         let back = Button::new(crate::i18n::tr("People"))
             .id_salt("person:back")
+            .variant(Variant::GHOST)
+            .size(ControlSize::Sm)
             .icon(IconSpec::glyph(&host::IconGlyph(crate::icons::Icon::ChevronLeft)))
             .show(ui);
         // Measurement must not publish automation targets or dispatch page actions.
@@ -498,56 +542,40 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
             }
         }
         ui.label(RichText::new(&shown_name).font(t.semibold(15.0)).color(t.text));
-        let rename = Button::new(crate::i18n::tr("Rename Person…")).id_salt("person:rename").show(ui);
-        // Measurement must not publish automation targets or dispatch page actions.
-        let real_pass = !ui.is_sizing_pass() && !craft::ui::runtime::measure::active(ui.ctx());
-        if real_pass {
-            register_response("person:rename", rename.response.rect, &rename.response);
-        }
-        if real_pass && rename.clicked() {
-            super::people::open_rename(app, &shown_name);
-        }
-        // past their own faces, which can run to hundreds, to the ones that look like them
-        if !page.more.is_empty() {
-            let tip = crate::i18n::tr("The faces that look like them, below theirs");
-            if button(ui, crate::i18n::tr("Go to Suggestions"), "person:jumpMore", tip, None) {
-                app.ui.person_jump_more = true;
-            }
-        }
+        ui.add_space(6.0);
         let count = if page.total == 1 { "1 face".to_string() } else { format!("{} faces", page.total) };
-        ui.label(RichText::new(count).color(t.text_dim));
+        let narrowed_view = narrowed(app);
+        ui.label(RichText::new(if narrowed_view { format!("{count}  ·") } else { count }).color(t.text_dim));
         // the folder, album… shown, or all of theirs
-        if narrowed(app) {
+        if narrowed_view {
             let everywhere = scope(app).is_none();
             let here = if app.session.people_follow_source() {
                 super::people::fit(ui.painter(), &crate::i18n::source_title(&app.session), t.font(13.0), 200.0)
             } else {
                 crate::i18n::tr("Filtered photos").to_string()
             };
-            let hint = crate::i18n::tr("Their faces in the photos this view shows");
-            for (id, label, hint, all) in [
-                ("person:here", here.as_str(), hint, false),
-                ("person:everywhere", crate::i18n::tr("All Photos"), crate::i18n::tr("Their faces in the whole library"), true),
-            ] {
-                if button(ui, label, id, hint, Some(everywhere == all)) && everywhere != all {
-                    let _ = app.run("view.person", json!({"name": shown_name, "everywhere": all}));
-                }
+            if let Some(all) = faces_from(ui, &here, everywhere)
+                && everywhere != all
+            {
+                let _ = app.run("view.person", json!({"name": shown_name, "everywhere": all}));
             }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(PAD - 4.0);
-            let photos =
-                Button::new(crate::i18n::tr("Show photos")).id_salt("person:photos").tooltip(crate::i18n::tr("Their photos in the grid")).show(ui);
-            let clicked = photos.clicked();
-            let response = photos.response;
-            let real_pass = !ui.is_sizing_pass() && !craft::ui::runtime::measure::active(ui.ctx());
-            if real_pass {
-                register_response("person:photos", response.rect, &response);
-            }
-            if real_pass && clicked {
+            if flat_button(ui, crate::i18n::tr("Show photos"), "person:photos", crate::i18n::tr("Their photos in the grid")) {
                 // the photos the page is about: the whole library's when it shows those
                 let everywhere = narrowed(app) && scope(app).is_none();
                 let _ = app.run("view.personPhotos", json!({"name": shown_name, "everywhere": everywhere}));
+            }
+            if flat_button(ui, crate::i18n::tr("Rename Person…"), "person:rename", "") {
+                super::people::open_rename(app, &shown_name);
+            }
+            // past their own faces, which can run to hundreds, to the ones that look like them
+            if !page.more.is_empty() {
+                let tip = crate::i18n::tr("The faces that look like them, below theirs");
+                if flat_button(ui, crate::i18n::tr("Go to Suggestions"), "person:jumpMore", tip) {
+                    app.ui.person_jump_more = true;
+                }
             }
         });
     });
