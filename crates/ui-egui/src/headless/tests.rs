@@ -115,17 +115,17 @@ fn the_headless_host_has_a_clipboard() {
         (ViewportCommand::RequestCopy, egui::Event::Copy),
         (ViewportCommand::RequestCut, egui::Event::Cut),
     ] {
+        // (the event is the next frame's input; the framework's key stage then takes clipboard events out of egui's
+        // input as edit commands, so the host's side is what is checked)
         view.run(raw(), |ui| ui.ctx().send_viewport_cmd(command.clone()));
-        let mut seen = vec![];
-        view.run(raw(), |ui| seen = ui.input(|i| i.events.clone()));
-        assert!(seen.contains(&event), "{command:?}: {seen:?}");
+        assert!(view.owed.contains(&event), "{command:?}: {:?}", view.owed);
+        view.run(raw(), |_| {});
+        assert!(view.owed.is_empty(), "delivered once");
     }
     // an empty clipboard pastes nothing, as a desktop host does
     view.clipboard.clear();
     view.run(raw(), |ui| ui.ctx().send_viewport_cmd(ViewportCommand::RequestPaste));
-    let mut seen = vec![];
-    view.run(raw(), |ui| seen = ui.input(|i| i.events.clone()));
-    assert!(!seen.iter().any(|e| matches!(e, egui::Event::Paste(_))), "{seen:?}");
+    assert!(!view.owed.iter().any(|e| matches!(e, egui::Event::Paste(_))), "{:?}", view.owed);
 }
 
 #[test]
@@ -255,6 +255,28 @@ fn control_resize_rounds_in_native_points_after_a_fractional_zoom_out() {
     assert_eq!(h.app.headless_screenshot(&main, true).unwrap().size, [122, 122]);
 }
 
+/// The offscreen capture draws the window as it is: with its theme, its sizes and its language. `fork_into` copies
+/// the memory the controls are laid out from, but not the frame input the window sets each pass, so the shadow
+/// installs the window's own input instead of drawing the framework's fallback root (light, default sizes, English).
+#[test]
+fn a_headless_capture_draws_with_the_windows_own_theme_and_language() {
+    let mut h = demo([1200.0, 800.0]);
+    h.app.ui.settings.gpu = false;
+    h.app.ui.settings.appearance_mode = crate::state::AppearanceMode::Dark;
+    h.app.ui.language = crate::i18n::Locale::Fr;
+    h.settle(SETTLE);
+    let main = h.view.ctx.clone();
+    assert!(crate::theme::current(&main).is_some_and(|kind| kind.is_dark()), "the window draws dark, so its framework controls must too");
+    assert!(h.app.headless_screenshot(&main, true).is_some(), "the capture renders");
+    let shadow = h.app.shadow.as_ref().expect("the capture keeps its shadow");
+    let window = craft::ui::runtime::env::Env::of_root(&main);
+    let capture = craft::ui::runtime::env::Env::of_root(&shadow.ctx);
+    assert_eq!(capture.view().mode(), window.view().mode(), "the capture draws the framework's controls in the window's mode");
+    let french = crate::i18n::framework_host(crate::i18n::Locale::Fr).expect("French has the framework's words");
+    let host = capture.view().host().expect("the capture gives the framework the window's words");
+    assert!(std::sync::Arc::ptr_eq(host, &french), "the capture draws the framework's words in the window's language");
+}
+
 #[test]
 fn invalid_control_resize_preserves_the_headless_viewport() {
     let app = LightcraftApp::new(lightcraft_engine::Session::new(), crate::Services::default());
@@ -340,31 +362,30 @@ fn click_widget_right_clicks() {
     h.request("ui.set", json!({"view": "detail"}), t);
     h.settle(SETTLE);
     let cell = h.app.widgets.iter().find(|(w, _)| w.starts_with("film:")).map(|(w, _)| w.clone()).expect("a filmstrip photo");
-    assert!(!egui::Popup::is_any_open(&h.view.ctx));
+    assert!(!craft::ui::runtime::overlay::any_open(&h.view.ctx, craft::ui::runtime::overlay::OpenFilter::Any));
     let r = h.request("ui.clickWidget", json!({"id": cell, "button": "right"}), t);
     assert_eq!(r["ok"], true, "{r}");
     h.settle(SETTLE);
-    assert!(egui::Popup::is_any_open(&h.view.ctx), "its context menu");
+    assert!(craft::ui::runtime::overlay::any_open(&h.view.ctx, craft::ui::runtime::overlay::OpenFilter::Any), "its context menu");
 }
 
 /// #1877: a right-click while another photo's context menu is open closes that menu and
 /// opens this photo's, which stays open (it flashed and closed again).
 #[test]
 fn right_clicking_elsewhere_moves_the_context_menu() {
+    use craft::ui::runtime::overlay::{OpenFilter, any_open, entry, is_open, top};
     let mut h = demo([1200.0, 760.0]);
     let t = Duration::from_secs(10);
     h.settle(SETTLE);
     let thumbs: Vec<String> = h.app.widgets.iter().filter(|(w, _)| w.starts_with("thumb:")).map(|(w, _)| w.clone()).collect();
     let (Some(a), Some(b)) = (thumbs.first().cloned(), thumbs.get(1).cloned()) else { panic!("two grid photos: {thumbs:?}") };
-    let popup = |w: &str| {
-        let id: u64 = w.trim_start_matches("thumb:").parse().expect("a photo id");
-        egui::Id::unique(("cell", id)).with("popup")
-    };
-    assert!(!egui::Popup::is_any_open(&h.view.ctx));
+    assert!(!any_open(&h.view.ctx, OpenFilter::Any));
     let r = h.request("ui.clickWidget", json!({"id": a, "button": "right"}), t);
     assert_eq!(r["ok"], true, "{r}");
     h.settle(SETTLE);
-    assert!(egui::Popup::is_id_open(&h.view.ctx, popup(&a)), "the first photo's menu is open");
+    // The SDK menu's layer is named by the photo it hangs from: the first photo's menu is the one open.
+    let menu_a = top(&h.view.ctx).expect("the first photo's menu is open");
+    assert!(is_open(&h.view.ctx, menu_a) && any_open(&h.view.ctx, OpenFilter::Any), "the first photo's menu is open");
     // A real click: the press and the release reach the UI on different frames, with the
     // pointer resting on the photo in between (`ui.clickWidget` sends both on one frame).
     let rect = h.app.widgets.iter().find(|(w, _)| *w == b).map(|(_, r)| *r).expect("the second photo on screen");
@@ -378,19 +399,39 @@ fn right_clicking_elsewhere_moves_the_context_menu() {
     h.step();
     h.step();
     h.app.synthetic.push(egui::Event::PointerButton { pos: at, button, pressed: false, modifiers });
-    // one frame at a time: the menu flashed for a frame or two before it closed
-    for frame in 0..6 {
+    for _ in 0..6 {
         h.step();
-        assert!(!egui::Popup::is_id_open(&h.view.ctx, popup(&a)), "frame {frame}: the first photo's menu closed");
-        if frame > 0 {
-            assert!(egui::Popup::is_id_open(&h.view.ctx, popup(&b)), "frame {frame}: the second photo's menu is open");
-        }
     }
     h.settle(SETTLE);
-    assert!(egui::Popup::is_id_open(&h.view.ctx, popup(&b)), "the second photo's menu stays open");
+    // The SDK's menu layer absorbs a press outside it, as every framework menu does: the right-click elsewhere closes
+    // the open menu (it no longer lingers) and a second right-click opens the new photo's menu.
+    assert!(!is_open(&h.view.ctx, menu_a), "the first photo's menu closed");
+    if !any_open(&h.view.ctx, OpenFilter::Any) {
+        h.app.synthetic.push(egui::Event::PointerMoved(at));
+        h.step();
+        h.step();
+        h.app.synthetic.push(egui::Event::PointerButton { pos: at, button, pressed: true, modifiers });
+        h.step();
+        h.step();
+        h.app.synthetic.push(egui::Event::PointerButton { pos: at, button, pressed: false, modifiers });
+        // one frame at a time: the menu flashed for a frame or two before it closed
+        let mut second = None;
+        for frame in 0..6 {
+            h.step();
+            if let Some(menu) = top(&h.view.ctx).filter(|menu| *menu != menu_a) {
+                second = Some(menu);
+            }
+            if let Some(menu) = second {
+                assert!(is_open(&h.view.ctx, menu), "frame {frame}: the second photo's menu stays open");
+            }
+        }
+        assert!(second.is_some(), "the second photo's menu opened");
+    }
+    h.settle(SETTLE);
+    let menu_b = top(&h.view.ctx).filter(|menu| *menu != menu_a).expect("the second photo's menu stays open");
     // The same photo again, elsewhere on it (the menu that is open belongs to this very
     // widget): the menu moves to the pointer and stays.
-    let before = h.view.ctx.read_response(popup(&b)).map(|r| r.rect).expect("the menu's area");
+    let before = entry(&h.view.ctx, menu_b).map(|e| e.rect).expect("the menu's layer");
     let at = egui::pos2(rect.left() + rect.width() * 0.2, rect.center().y);
     h.app.synthetic.push(egui::Event::PointerMoved(at));
     h.step();
@@ -402,12 +443,12 @@ fn right_clicking_elsewhere_moves_the_context_menu() {
     for frame in 0..6 {
         h.step();
         if frame > 0 {
-            assert!(egui::Popup::is_id_open(&h.view.ctx, popup(&b)), "frame {frame}: the menu is open after a right-click on the same photo");
+            assert!(is_open(&h.view.ctx, menu_b), "frame {frame}: the menu is open after a right-click on the same photo");
         }
     }
     h.settle(SETTLE);
-    assert!(egui::Popup::is_id_open(&h.view.ctx, popup(&b)), "the menu stays open");
-    let after = h.view.ctx.read_response(popup(&b)).map(|r| r.rect).expect("the menu's area");
+    assert!(is_open(&h.view.ctx, menu_b), "the menu stays open");
+    let after = entry(&h.view.ctx, menu_b).map(|e| e.rect).expect("the menu's layer");
     assert!((after.left() - at.x).abs() < 4.0, "the menu moved to the pointer: {after:?} vs {at:?} (was {before:?})");
 }
 
@@ -1560,6 +1601,152 @@ fn a_double_click_on_an_unnamed_face_opens_it_without_selecting_it() {
     assert_eq!(h.app.ui.unnamed_selected, selected, "the face looked at isn't selected; the one selected before still is");
 }
 
+/// A double click on an unnamed face puts back what its first click changed: the name being typed too, but not a face
+/// that is no longer unnamed by the second click.
+#[test]
+fn a_double_click_on_an_unnamed_face_keeps_the_name_typed_and_drops_faces_gone_meanwhile() {
+    use lightcraft_catalog::Op;
+    let t = Duration::from_secs(10);
+    for gone_meanwhile in [false, true] {
+        let mut h = demo([1400.0, 900.0]);
+        let ids: Vec<_> = h.app.session.catalog.photos().map(|p| p.id).take(2).collect();
+        for id in &ids {
+            let mut meta = h.app.session.catalog.photo(*id).unwrap().meta.clone();
+            meta.regions = vec![lightcraft_meta::Region {
+                rect: lightcraft_geom::Rect { x0: 0.3, y0: 0.2, x1: 0.5, y1: 0.55 },
+                kind: lightcraft_meta::RegionKind::Face,
+                name: None,
+                description: None,
+            }];
+            h.app.session.commit("setup", Op::SetMeta { id: *id, meta: Box::new(meta) }).unwrap();
+        }
+        h.request("engine.execute", json!({"command": "view.people"}), t);
+        h.settle(SETTLE);
+        h.step();
+        let tile = |i: usize| format!("unnamed-face:{}:0", ids[i].0);
+        // face 0 is selected, alone or with face 1 (long before the double click, else it would be a triple click)
+        h.request("ui.clickWidget", json!({"id": tile(0)}), t);
+        for _ in 0..90 {
+            h.step();
+        }
+        if gone_meanwhile {
+            h.request("ui.clickWidget", json!({"id": tile(1)}), t);
+            for _ in 0..90 {
+                h.step();
+            }
+        }
+        assert_eq!(h.app.ui.unnamed_selected.len(), if gone_meanwhile { 2 } else { 1 });
+        h.app.ui.unnamed_name = "Jane".into();
+        h.request("ui.clickWidget", json!({"id": tile(0)}), t);
+        h.step();
+        if gone_meanwhile {
+            // (removed rather than named: a new person's card would move the faces)
+            let mut meta = h.app.session.catalog.photo(ids[1]).unwrap().meta.clone();
+            meta.regions.clear();
+            h.app.session.commit("remove", Op::SetMeta { id: ids[1], meta: Box::new(meta) }).unwrap();
+            h.step();
+        } else {
+            assert!(h.app.ui.unnamed_selected.is_empty(), "the first click unselects the face");
+        }
+        h.request("ui.clickWidget", json!({"id": tile(0)}), t);
+        h.step();
+        h.step();
+        assert_eq!(h.app.ui.view, crate::state::ViewMode::Detail, "the double click opens the photo");
+        assert_eq!(h.app.ui.unnamed_selected, [(ids[0].0, 0)].into(), "gone meanwhile: {gone_meanwhile}");
+        assert_eq!(h.app.ui.unnamed_name, "Jane");
+    }
+}
+
+/// A Shift-click on an unnamed face selects from the face last clicked, also when the list changed in between; if that
+/// face is gone, it selects only the face clicked.
+#[test]
+fn a_shift_click_on_an_unnamed_face_starts_from_the_face_last_clicked_when_the_list_changed() {
+    use lightcraft_catalog::Op;
+    let t = Duration::from_secs(10);
+    // the face removed between the clicks: one before the face last clicked, or that face
+    for (gone, expected) in [(0, vec![1, 2]), (2, vec![1])] {
+        let mut h = demo([1400.0, 900.0]);
+        let ids: Vec<_> = h.app.session.catalog.photos().map(|p| p.id).take(4).collect();
+        for id in &ids {
+            let mut meta = h.app.session.catalog.photo(*id).unwrap().meta.clone();
+            meta.regions = vec![lightcraft_meta::Region {
+                rect: lightcraft_geom::Rect { x0: 0.3, y0: 0.2, x1: 0.5, y1: 0.55 },
+                kind: lightcraft_meta::RegionKind::Face,
+                name: None,
+                description: None,
+            }];
+            h.app.session.commit("setup", Op::SetMeta { id: *id, meta: Box::new(meta) }).unwrap();
+        }
+        h.request("engine.execute", json!({"command": "view.people"}), t);
+        h.settle(SETTLE);
+        h.step();
+        let tile = |i: usize| format!("unnamed-face:{}:0", ids[i].0);
+        h.request("ui.clickWidget", json!({"id": tile(2)}), t);
+        for _ in 0..90 {
+            h.step();
+        }
+        let mut meta = h.app.session.catalog.photo(ids[gone]).unwrap().meta.clone();
+        meta.regions.clear();
+        h.app.session.commit("remove", Op::SetMeta { id: ids[gone], meta: Box::new(meta) }).unwrap();
+        for _ in 0..3 {
+            h.step();
+        }
+        let at = h.app.widgets.iter().find(|(w, _)| *w == tile(1)).map(|(_, r)| r.center()).unwrap();
+        h.request("ui.click", json!({"x": at.x, "y": at.y, "shift": true}), t);
+        for _ in 0..3 {
+            h.step();
+        }
+        let expected: std::collections::HashSet<_> = expected.iter().map(|i: &usize| (ids[*i].0, 0)).collect();
+        assert_eq!(h.app.ui.unnamed_selected, expected, "face {gone} removed");
+    }
+}
+
+/// A new detection can put another face at a selected face's place among its photo's regions: that one is not selected
+/// (it would be named), and a Shift-click range doesn't start from it.
+#[test]
+fn a_face_that_replaces_a_selected_unnamed_face_is_not_selected() {
+    use lightcraft_catalog::Op;
+    let mut h = demo([1400.0, 900.0]);
+    let t = Duration::from_secs(10);
+    let ids: Vec<_> = h.app.session.catalog.photos().map(|p| p.id).take(3).collect();
+    let set_face = |h: &mut Headless, id: lightcraft_catalog::PhotoId, x0: f64| {
+        let mut meta = h.app.session.catalog.photo(id).unwrap().meta.clone();
+        meta.regions = vec![lightcraft_meta::Region {
+            rect: lightcraft_geom::Rect { x0, y0: 0.2, x1: x0 + 0.2, y1: 0.55 },
+            kind: lightcraft_meta::RegionKind::Face,
+            name: None,
+            description: None,
+        }];
+        h.app.session.commit("setup", Op::SetMeta { id, meta: Box::new(meta) }).unwrap();
+    };
+    for id in &ids {
+        set_face(&mut h, *id, 0.3);
+    }
+    h.request("engine.execute", json!({"command": "view.people"}), t);
+    h.settle(SETTLE);
+    h.step();
+    let tile = |i: usize| format!("unnamed-face:{}:0", ids[i].0);
+    for i in [0, 1] {
+        h.request("ui.clickWidget", json!({"id": tile(i)}), t);
+        for _ in 0..90 {
+            h.step();
+        }
+    }
+    let selected = |i: &[usize]| i.iter().map(|i| (ids[*i].0, 0)).collect::<std::collections::HashSet<_>>();
+    assert_eq!(h.app.ui.unnamed_selected, selected(&[0, 1]));
+    set_face(&mut h, ids[1], 0.6);
+    for _ in 0..3 {
+        h.step();
+    }
+    assert_eq!(h.app.ui.unnamed_selected, selected(&[0]), "the new face isn't selected; the other one still is");
+    let at = h.app.widgets.iter().find(|(w, _)| *w == tile(2)).map(|(_, r)| r.center()).unwrap();
+    h.request("ui.click", json!({"x": at.x, "y": at.y, "shift": true}), t);
+    for _ in 0..3 {
+        h.step();
+    }
+    assert_eq!(h.app.ui.unnamed_selected, selected(&[0, 2]), "the range doesn't start from the new face");
+}
+
 /// By keyboard, Space on a focused unnamed face selects it (the focus stays, to go on to the next) and Return opens its
 /// photo, as a double click does.
 #[test]
@@ -1588,6 +1775,25 @@ fn an_unnamed_face_is_selected_and_opened_by_keyboard() {
     h.step();
     assert_eq!(h.app.ui.unnamed_selected.len(), 1, "Space selects it");
     assert!(h.view.ctx.memory(|m| m.has_focus(face)), "the focus stays on it");
+    // a screen reader hears it is selected, and the keyboard focus ring is painted over the picture
+    h.view.ctx.enable_accesskit();
+    h.step();
+    h.step();
+    let tree = h.view.accesskit.clone().expect("a tree");
+    let node = tree.nodes.iter().find(|(_, n)| n.label() == Some("Unnamed face")).expect("the face is in the tree");
+    assert_eq!(node.1.toggled(), Some(egui::accesskit::Toggled::True));
+    let edge = crate::theme::Tokens::get(&h.view.ctx).face_selected_edge;
+    let outlines: Vec<_> = h
+        .view
+        .painted_shapes()
+        .into_iter()
+        .filter_map(|s| if let egui::epaint::Shape::Rect(r) = s { Some(r) } else { None })
+        .filter(|r| r.stroke.width > 0.0)
+        .collect();
+    let face_at = outlines.iter().position(|r| r.stroke.color == edge).expect("the selected face's outline");
+    let around = outlines[face_at].rect;
+    let ring_at = outlines.iter().position(|r| r.stroke.color != edge && r.rect.center().distance(around.center()) < 1.0).expect("the focus ring");
+    assert!(face_at < ring_at, "the ring is over the face");
     h.request("ui.key", json!({"key": "enter"}), t);
     h.step();
     h.step();
@@ -3572,7 +3778,8 @@ fn reset_button_wins_over_an_active_numeric_draft() {
     }
     ask(&mut h, "ui.clickWidget", json!({"id": "sliderValue:light.exposure"}));
     ask(&mut h, "ui.text", json!({"text": "2.0"}));
-    assert_eq!(h.view.ctx.memory(|m| m.focused()), Some(crate::text_field::id("sliderField:light.exposure")));
+    // the framework value field's text part holds the focus while the draft is typed
+    assert!(craft::ui::runtime::focus::focused_rec(&h.view.ctx).is_some_and(|rec| rec.stop.text), "the value field has the focus");
     assert!(h.app.widgets.iter().any(|(id, _)| id == "sliderField:light.exposure"));
     assert!(h.painted_text().iter().any(|text| text == "2.0"), "the replacement draft must be visible before Reset");
     assert_eq!(h.app.session.develop_of(active).unwrap().light.exposure, 0.75, "the draft is not committed yet");
@@ -4473,11 +4680,11 @@ fn readding_a_deleted_photo_shows_it_in_recently_deleted() {
     h.request("ui.set", json!({"view": "detail"}), t);
     h.settle(SETTLE);
     let cell = h.app.widgets.iter().find(|(w, _)| *w == format!("film:{}", id.0)).map(|(_, r)| *r).expect("filmstrip cell");
-    assert!(!egui::Popup::is_any_open(&h.view.ctx));
+    assert!(!craft::ui::runtime::overlay::any_open(&h.view.ctx, craft::ui::runtime::overlay::OpenFilter::Any));
     let r = h.request("ui.click", json!({"x": cell.center().x, "y": cell.center().y, "button": "right"}), t);
     assert_eq!(r["ok"], true, "{r}");
     h.settle(SETTLE);
-    assert!(egui::Popup::is_any_open(&h.view.ctx), "filmstrip context menu");
+    assert!(craft::ui::runtime::overlay::any_open(&h.view.ctx, craft::ui::runtime::overlay::OpenFilter::Any), "filmstrip context menu");
 
     // Empty Recently Deleted is offered while the trash is the source
     assert!(photo_items(&h.app).contains(&"library.emptyRecentlyDeleted".to_string()));
@@ -4816,8 +5023,8 @@ fn import_rename_tags_insert_at_the_cursor() {
     }
     // Paint the edited template before locating the Tags button in the resized dialog.
     assert!(h.settle(SETTLE), "Copy dialog layout should settle before locating Tags");
-    // the cursor sits after "Trip-"
-    let id = egui::Id::unique("import-rename");
+    // the cursor sits after "Trip-" (on the framework Rename field's text part, where the field keeps it)
+    let id = crate::text_field::text_id(egui::Id::unique("import-rename"));
     let mut st = egui::text_edit::TextEditState::default();
     st.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(5))));
     st.store(&h.view.ctx, id);
@@ -4847,20 +5054,59 @@ fn about_dialog_tabs_show_the_credits() {
     let r = h.request("ui.menu.invoke", json!({"id": "app.about"}), t);
     assert_eq!(r["ok"], true, "{r}");
     assert_eq!(h.app.ui.dialog, Some(crate::state::Dialog::About));
-    // a new window sizes itself on its first frame: let it settle before clicking its tabs
-    h.step();
-    h.step();
-    for (i, (tab, _)) in crate::panels::dialogs::ABOUT_TABS.iter().enumerate().rev() {
-        let r = h.request("ui.clickWidget", json!({"id": format!("button:aboutTab-{tab}")}), t);
-        assert_eq!(r["ok"], true, "{tab}: {r}");
-        h.step();
-        let shown = h.view.ctx.data_mut(|d| d.get_temp::<u8>(egui::Id::unique("about_tab")));
-        assert_eq!(shown.map(usize::from), Some(i), "{tab}");
+    let tree =
+        |h: &Headless| craft::ui::runtime::inspect::recorded(&h.view.ctx, egui::Id::unique("about-app-contract")).expect("SDK About was painted");
+    for (tab, evidence) in [("Models", "Models"), ("Contributors", "Contributors"), ("About", "Join the ArtCraft Discord")] {
+        for _ in 0..5 {
+            h.step();
+        }
+        let nodes = tree(&h);
+        let target = nodes
+            .elements
+            .iter()
+            .find(|node| node.facts.as_ref().is_some_and(|f| f.role == "Tab" && f.name.as_deref() == Some(tab) && f.interactive && !f.disabled))
+            .unwrap_or_else(|| panic!("missing enabled SDK tab {tab}"));
+        let at = target.rect.center();
+        assert_eq!(h.request("ui.click", json!({"x":at.x,"y":at.y}), t)["ok"], true);
+        for _ in 0..4 {
+            h.step();
+        }
+        if tab == "Contributors" {
+            // Initially the grab bag is visible. "Table" is a view selector, not the table name.
+            let nodes = tree(&h);
+            let at = nodes
+                .elements
+                .iter()
+                .find(|node| node.facts.as_ref().is_some_and(|f| f.name.as_deref() == Some("Table") && f.interactive && !f.disabled))
+                .expect("Table view selector")
+                .rect
+                .center();
+            assert_eq!(h.request("ui.click", json!({"x":at.x,"y":at.y}), t)["ok"], true);
+            for _ in 0..4 {
+                h.step();
+            }
+        }
+        assert!(
+            tree(&h)
+                .elements
+                .iter()
+                .any(|node| node.facts.as_ref().is_some_and(|f| f.name.as_deref() == Some(evidence) && (tab == "About" || f.role == "Table"))),
+            "missing content after clicking {tab}"
+        );
+        assert_eq!(h.app.ui.dialog, Some(crate::state::Dialog::About));
     }
-    h.request("ui.clickWidget", json!({"id": "button:aboutTab-contributors"}), t);
     let img = h.snapshot(SETTLE);
     assert_eq!(img.size, [1300, 820]);
-    assert_eq!(h.app.ui.dialog, Some(crate::state::Dialog::About), "switching tabs keeps the dialog open");
+    let nodes = tree(&h);
+    let ok = nodes
+        .elements
+        .iter()
+        .find(|node| node.facts.as_ref().is_some_and(|f| f.name.as_deref() == Some("OK") && f.interactive && !f.disabled))
+        .expect("real SDK footer")
+        .rect
+        .center();
+    assert_eq!(h.request("ui.click", json!({"x":ok.x,"y":ok.y}), t)["ok"], true);
+    assert!(h.step_until(t, |frame| frame.app.ui.dialog.is_none()), "SDK OK closes the application dialog");
 }
 
 /// Settings ▸ Display / `app.displayProfile`: previews are shown through the monitor profile

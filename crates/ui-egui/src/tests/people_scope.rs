@@ -52,6 +52,12 @@ fn click(h: &mut Headless, id: &str) {
     h.step();
 }
 
+/// Picks `item` in the person page's list of where its faces are from.
+fn faces_from(h: &mut Headless, item: &str) {
+    click(h, "dropdown:personFaces");
+    click(h, &format!("personFaces:{item}"));
+}
+
 fn shows(h: &mut Headless, id: &str) -> bool {
     h.request("ui.widgets", json!({}), T).to_string().contains(&format!("\"{id}\""))
 }
@@ -227,14 +233,17 @@ fn a_persons_page_shows_the_faces_of_the_view_or_all_of_them() {
     exec(&mut h, "view.people", json!({}));
     click(&mut h, "person:Ann");
     assert!(shows(&mut h, &tile(here)) && !shows(&mut h, &tile(there)), "the album's");
-    click(&mut h, "person:everywhere");
+    faces_from(&mut h, "everywhere");
     assert!(shows(&mut h, &tile(here)) && shows(&mut h, &tile(there)), "all of theirs");
+    faces_from(&mut h, "here");
+    assert!(shows(&mut h, &tile(here)) && !shows(&mut h, &tile(there)), "the album's again");
+    faces_from(&mut h, "everywhere");
     show(&mut h, &second);
     h.step();
     assert!(!shows(&mut h, &tile(here)) && shows(&mut h, &tile(there)), "another album's");
     show(&mut h, &third);
     h.step();
-    assert!(!shows(&mut h, &tile(here)) && !shows(&mut h, &tile(there)) && shows(&mut h, "person:everywhere"), "none here, and the way to them");
+    assert!(!shows(&mut h, &tile(here)) && !shows(&mut h, &tile(there)) && shows(&mut h, "dropdown:personFaces"), "none here, and the way to them");
     show(&mut h, &first);
     h.step();
     click(&mut h, "person:photos");
@@ -313,7 +322,7 @@ fn back_from_show_photos_goes_to_the_persons_page() {
         assert_eq!((shows(&mut h, &tile(here)), shows(&mut h, &tile(there))), (true, everywhere), "the page as it was");
     }
     // narrowed further it is still theirs
-    click(&mut h, "person:here");
+    faces_from(&mut h, "here");
     click(&mut h, "person:photos");
     exec(&mut h, "library.filter", json!({"rating": 1}));
     escape(&mut h);

@@ -3,10 +3,12 @@
 use serde::{Deserialize, Serialize};
 
 mod dialog;
+mod map;
 mod settings;
 mod view;
 
 pub use dialog::{Dialog, NameEdit, SyncCounts, default_preset_groups};
+pub use map::MapUi;
 pub use settings::{
     AppSettings, AppearanceMode, DarkTheme, EditFile, EditFormat, EditSpace, GridBadges, HOT_PIXEL_LIMIT_DEFAULT, HOT_PIXEL_LIMITS, KeywordChips,
     LOUPE_EDGE_CEILING, LOUPE_EDGE_STEP, LaunchLibrary, LightTheme, LightroomImport, MIN_TEXTURE_SIDE, PHOTOCRAFT, PREVIEW_LIMITS, RECENT_LIBRARIES,
@@ -18,6 +20,17 @@ pub use view::{
     ToolOverlay, ViewMode, Zoom,
 };
 
+/// What a click on an unnamed face can change, as it was before the click: a double click on that face puts it back.
+#[derive(Clone, Debug)]
+pub struct UnnamedBeforeClick {
+    /// The face clicked (photo, region).
+    pub face: (u64, usize),
+    pub selected: std::collections::HashSet<(u64, usize)>,
+    pub anchor: Option<(u64, usize)>,
+    /// The name being typed, which is cleared when the click leaves nothing selected.
+    pub name: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct UiState {
@@ -27,7 +40,7 @@ pub struct UiState {
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "crate::window_place::WindowPlace::lenient")]
     pub window: Option<crate::window_place::WindowPlace>,
     /// Shared panel arrangement; absent in legacy settings until their first layout.
-    pub docking: Option<crate::docking::Workspace>,
+    pub docking: Option<crate::docking::Docked>,
     /// The arrangement generation `docking` was saved in ([`crate::docking::DOCKING_VERSION`]);
     /// settings files are read through [`crate::docking::drop_outdated`].
     pub docking_version: u32,
@@ -205,12 +218,12 @@ pub struct UiState {
     #[serde(skip)]
     pub unnamed_name: String,
     #[serde(skip)]
-    pub unnamed_anchor: Option<usize>,
+    pub unnamed_anchor: Option<(u64, usize)>,
     #[serde(skip)]
     pub unnamed_focus: bool,
-    /// The unnamed face last clicked and the selection before that click, as `more_before_click`.
+    /// The unnamed face last clicked and what that click changed, as `more_before_click`.
     #[serde(skip)]
-    pub unnamed_before_click: Option<((u64, usize), std::collections::HashSet<(u64, usize)>, Option<usize>)>,
+    pub unnamed_before_click: Option<UnnamedBeforeClick>,
     /// The suggested ("More") faces selected on a person's page, to Confirm or Hide together: whose page, which faces
     /// (photo, region) and the one last clicked, for Shift-click ranges.
     #[serde(skip)]
@@ -263,6 +276,10 @@ pub struct UiState {
     /// The develop control whose slider is being dragged (geometry sliders show a grid).
     #[serde(skip)]
     pub dragging_control: Option<String>,
+    /// The engine interaction the dragged control's slider began (`panels::edit::apply_slider_out`), so its
+    /// cancel reaches that interaction and not one another client began in its place.
+    #[serde(skip)]
+    pub dragging_interaction: Option<InteractionOwner>,
     /// Alt (Option on macOS) is held this frame: a dragged Edit slider shows its temporary
     /// preview ([`lightcraft_pipeline::Overlay::for_control`]).
     #[serde(skip)]
@@ -470,6 +487,9 @@ pub struct UiState {
     /// The Print dialog's page, selection and drag.
     #[serde(skip)]
     pub print: crate::print_view::PrintUi,
+    /// The Map module's state (viewport center, zoom, provider, locked, filters).
+    #[serde(default)]
+    pub map: MapUi,
 }
 
 /// How many panel toggles [`UiState::toggle_return`] remembers (pressing I and K in turn would grow it without end).
@@ -676,6 +696,7 @@ impl Default for UiState {
             more_above_hover: None,
             hidden_locations: Vec::new(),
             dragging_control: None,
+            dragging_interaction: None,
             alt_held: false,
             external_edits: Vec::new(),
             was_focused: true,
@@ -762,6 +783,7 @@ impl Default for UiState {
             status: String::new(),
             dialog: None,
             print: Default::default(),
+            map: MapUi::default(),
         }
     }
 }
@@ -910,6 +932,36 @@ impl UiState {
 fn lenient_ids<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
     Ok(value.as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect())
+}
+
+/// The engine interaction a UI gesture began, so the gesture cancels only that one. An automation client can
+/// begin its own interaction in the middle of a drag (`develop.beginInteraction` ends the drag's); cancelling by
+/// the control's id alone would then restore the client's settings instead of the drag's, and close its edit.
+#[derive(Clone, Debug)]
+pub struct InteractionOwner {
+    photo: lightcraft_catalog::PhotoId,
+    label: String,
+    /// The settings the interaction began from. The interaction never replaces them, and holding a clone keeps
+    /// their address from being reused, so two interactions are told apart by where they hold them.
+    original: std::sync::Arc<lightcraft_develop::DevelopSettings>,
+}
+
+impl InteractionOwner {
+    /// The owner of `interaction`, for the gesture that began it.
+    pub fn of(interaction: &lightcraft_engine::Interaction) -> Self {
+        Self { photo: interaction.photo, label: interaction.label.clone(), original: interaction.original.clone() }
+    }
+
+    /// Whether `interaction` is the one this owner began.
+    pub fn owns(&self, interaction: &lightcraft_engine::Interaction) -> bool {
+        interaction.photo == self.photo && interaction.label == self.label && std::sync::Arc::ptr_eq(&interaction.original, &self.original)
+    }
+
+    /// Whether the session's live interaction is this one. `false` once another client replaced it, so the
+    /// gesture that began it has nothing left to cancel.
+    pub fn is_live(&self, session: &lightcraft_engine::Session) -> bool {
+        session.interaction.as_ref().is_some_and(|interaction| self.owns(interaction))
+    }
 }
 
 /// The navigation/document/modal/panel state a gesture was admitted under. The same automation
