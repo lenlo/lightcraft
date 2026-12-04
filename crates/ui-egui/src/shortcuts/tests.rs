@@ -173,6 +173,22 @@ fn junk_keymap_entries_leave_aliases_ratings_and_declared_keys() {
     assert_eq!(h.app.session.catalog.photo(PhotoId(1)).unwrap().flag, Flag::Reject, "Shift+X still rejects");
 }
 
+/// F given to another command (here Detect Faces, with Full Screen Preview moved to Space) runs that command and
+/// nothing else: the framework shell's Cycle Screen Mode (F / Shift+F) must not take the window into full screen.
+#[test]
+fn f_given_to_another_command_does_not_take_the_window_full_screen() {
+    let mut h = library();
+    h.app.ui.view = crate::state::ViewMode::Detail;
+    h.app.ui.settings.keymap.insert("faces.detect".into(), "F".into());
+    h.app.ui.settings.keymap.insert("view.fullScreenPreview".into(), "Space".into());
+    h.settle(std::time::Duration::from_secs(10));
+    key(&mut h, "F", false);
+    key(&mut h, "F", true);
+    h.settle(std::time::Duration::from_secs(10));
+    assert!(!h.window_commands.iter().any(|c| matches!(c, egui::ViewportCommand::Fullscreen(_))), "{:?}", h.window_commands);
+    assert!(!h.app.ui.fullscreen, "F no longer opens the full-screen preview");
+}
+
 #[test]
 fn classic_f6_and_f7_toggle_the_filmstrip_and_left_panel() {
     let mut h = library();

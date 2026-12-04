@@ -398,8 +398,11 @@ impl Headless {
                     self.window_maximized = on;
                     self.window_commands.push(c);
                 }
-                // recorded, not carried out: the simulated pointer moves only when a test moves it
-                ViewportCommand::StartDrag | ViewportCommand::CursorPosition(_) | ViewportCommand::CursorGrab(_) => self.window_commands.push(c),
+                // recorded, not carried out: the simulated pointer moves only when a test moves it, and the simulated
+                // window never enters full screen
+                ViewportCommand::StartDrag | ViewportCommand::CursorPosition(_) | ViewportCommand::CursorGrab(_) | ViewportCommand::Fullscreen(_) => {
+                    self.window_commands.push(c)
+                }
                 _ => {}
             }
         }

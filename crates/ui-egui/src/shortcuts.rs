@@ -291,8 +291,11 @@ pub fn parse(s: &str) -> Option<(Modifiers, Key)> {
 /// The framework's own window keys LightCraft's keymap gives to its commands: Classic's F6 hides the filmstrip, so
 /// the framework's pane move (F6 / Shift+F6) and menu-bar key (F10) are unbound wherever a LightCraft binding or
 /// alias uses the same key. Without this the key stage takes the press for the pane move and the app never sees it.
+/// The shell's screen-mode cycle keys (F / Shift+F) are always unbound: LightCraft holds the shell at its standard
+/// mode, and a free F (one Full Screen Preview no longer has) would otherwise put the window into OS full screen.
 pub(crate) fn framework_commands(keymap: &Keymap) -> craft::ui::runtime::commands::CommandInput {
     use craft::ui::runtime::commands::{CommandInput, CommandSet as _, NavCommand};
+    use craft::ui::shell::ScreenModeCommands;
     let uses = |sc: &str| {
         let chord = parse(sc);
         chord.is_some()
@@ -303,6 +306,7 @@ pub(crate) fn framework_commands(keymap: &Keymap) -> craft::ui::runtime::command
         .into_iter()
         .filter(|(_, sc)| uses(sc))
         .map(|(command, _)| command.id())
+        .chain([ScreenModeCommands::Cycle.id(), ScreenModeCommands::CycleBack.id()])
         .collect();
     // One `Arc` per unbound set: the runtime rebuilds its keymap only when the `Arc` changes.
     static LAST: std::sync::Mutex<Option<(Vec<&'static str>, std::sync::Arc<craft::keymap::Overrides>)>> = std::sync::Mutex::new(None);
