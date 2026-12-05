@@ -538,8 +538,8 @@ fn people_from_named_face_regions() {
     );
     assert_eq!(names(Filter { rating: 5, ..Default::default() }), vec![], "nobody in the filtered photos");
 
-    // the library's people only: a file only browsed in a folder, or a deleted photo, holds no one (a person's page
-    // and Rename Person look at the library)
+    // the library's people, and in a browsed folder's view the files only browsed there (the names their own metadata
+    // gives them, as the grid shows them); elsewhere a browsed file holds no one, and a deleted photo never does
     let mut file = |path: &str, name: &str| {
         let id = c.alloc_photo_id();
         let mut p = Photo::new(id, Source::File { path: path.into() }, path, "JPEG", 6000, 4000, "2026-09-30T10:00:00");
@@ -552,7 +552,8 @@ fn people_from_named_face_regions() {
     c.apply(Op::SetLocal { id: browsed, local: true }).unwrap();
     c.apply(Op::SetDeleted { id: e, deleted: true }).unwrap();
     let names = |f: Filter| c.people_in(&f).into_iter().map(|p| p.name).collect::<Vec<_>>();
-    assert_eq!(names(Filter { folder: Some("/shoot".into()), ..Default::default() }), vec!["Ann".to_string()], "a browsed file");
+    assert_eq!(names(Filter { folder: Some("/shoot".into()), ..Default::default() }), ["Ann", "Bea"], "the browsed folder's view");
+    assert!(!names(Filter::default()).contains(&"Bea".to_string()), "a browsed file outside its folder's view");
     assert!(names(Filter { deleted: true, ..Default::default() }).is_empty(), "a deleted photo");
 }
 

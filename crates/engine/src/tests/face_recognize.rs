@@ -765,3 +765,31 @@ fn rename_person_covers_more_than_the_person_query_and_rejects_bad_input() {
     assert_eq!(s.catalog.photo(a).unwrap().meta.regions[0].name.as_deref(), Some("Bea"));
     assert_eq!(s.catalog.photo(local).unwrap().meta.regions[0].name.as_deref(), Some("Ada"));
 }
+
+/// A file only browsed in a folder, with a face its own metadata names, is that person's on their page in the folder's
+/// view, as it is in the People list there; under All Photos the page keeps to the library.
+#[test]
+fn a_persons_page_in_a_browsed_folder_shows_the_folders_files_named_faces() {
+    let mut s = Session::new();
+    let mut add = |path: &str, local: bool| {
+        let id = s.catalog.alloc_photo_id();
+        let mut p =
+            lightcraft_catalog::Photo::new(id, lightcraft_catalog::Source::File { path: path.into() }, path, "JPEG", 600, 400, "2026-09-30T10:00:00");
+        p.meta.regions = vec![region(0.1, Some("Kim"))];
+        p.local = local;
+        s.catalog.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
+        id
+    };
+    let library = add("/elsewhere/a.jpg", false);
+    let browsed = add("/trip/b.jpg", true);
+    let photos = |s: &mut Session, scope: Value| {
+        let r = s.execute("faces.person", &json!({"name": "kim", "scope": scope})).unwrap();
+        let ids: Vec<u64> = r["confirmed"].as_array().unwrap().iter().map(|f| f["photo"].as_u64().unwrap()).collect();
+        (ids, r["inLibrary"].clone())
+    };
+    assert_eq!(photos(&mut s, Value::Null), (vec![library.0], json!(1)), "the library's faces only");
+    s.browse = Some(crate::Browse { path: "/trip".into(), subfolders: false });
+    s.source = crate::LibrarySource::Folder;
+    assert_eq!(photos(&mut s, json!("view")), (vec![browsed.0], json!(1)), "the folder's file, which the library doesn't count");
+    assert_eq!(s.catalog.people_in(&s.people_filter()).len(), 1, "the People list there agrees");
+}

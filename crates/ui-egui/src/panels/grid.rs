@@ -1039,10 +1039,12 @@ pub(super) fn folder_header(app: &mut LightcraftApp, ui: &mut egui::Ui, b: &ligh
             if let FolderPhotos::People { local_n } = photos
                 && *local_n > 0
             {
-                let note = crate::i18n::tr_format!("Not in My Photos, so left out here: {n}", n = local_n);
+                let note = crate::i18n::tr_format!("Not in My Photos, so not searched for faces: {n}", n = local_n);
                 let note = ui.add(egui::Label::new(egui::RichText::new(note).size(12.5).color(t.text_dim)).wrap());
                 register(ui, "people:leftOut", note.rect);
-                note.on_hover_text(crate::i18n::tr("People are listed for photos in your library. Add these from the grid to see who is in them."));
+                note.on_hover_text(crate::i18n::tr(
+                    "People named in these files are listed. Add them to My Photos from the grid to find and name the other faces in them.",
+                ));
             }
             if let FolderPhotos::Grid { ids, local_n, .. } = photos
                 && *local_n > 0
