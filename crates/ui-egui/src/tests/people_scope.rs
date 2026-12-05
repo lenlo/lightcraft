@@ -123,11 +123,11 @@ fn the_people_view_follows_the_source_and_the_filter_bar() {
     }
 }
 
-/// A folder on disk: the people of its photos that are in the library, not of the library's other photos. A file only
-/// browsed there is no one's yet (their page, and Rename Person, look at the library), so a card always opens on their
-/// faces.
+/// A folder on disk: the people of its photos, not of the library's other photos. A file only browsed there counts by
+/// the names it carries (as the grid shows them), and their card opens on that face; its unnamed faces are not searched
+/// until it is in the library.
 #[test]
-fn a_browsed_folder_lists_the_people_of_its_library_photos() {
+fn a_browsed_folder_lists_the_people_of_its_photos() {
     let mut h = demo();
     let elsewhere = h.app.session.catalog.photos().map(|p| p.id).next().unwrap();
     set_faces(&mut h, elsewhere, vec![face(0.1, Some("Cid")), face(0.5, None)]);
@@ -147,19 +147,23 @@ fn a_browsed_folder_lists_the_people_of_its_library_photos() {
     set_faces(&mut h, imported, vec![face(0.1, Some("Ann")), face(0.5, None)]);
     set_faces(&mut h, browsed, vec![face(0.1, Some("Bea")), face(0.5, None)]);
     let r = exec(&mut h, "view.people", json!({}));
-    assert_eq!(r["people"], 1, "{r}");
+    assert_eq!(r["people"], 2, "{r}");
     let name = dir.file_name().unwrap().to_string_lossy().into_owned();
     assert!(r["source"].as_str().is_some_and(|s| s.ends_with(&name)), "the folder's name, not \"Folder\": {r}");
     assert!(shows(&mut h, "person:Ann") && shows(&mut h, &format!("unnamed-face:{}:1", imported.0)));
-    assert!(!shows(&mut h, "person:Bea") && !shows(&mut h, &format!("unnamed-face:{}:1", browsed.0)), "a browsed file is no one's");
+    assert!(shows(&mut h, "person:Bea"), "a browsed file's named face");
+    assert!(!shows(&mut h, &format!("unnamed-face:{}:1", browsed.0)), "but not its unnamed one");
     assert!(!shows(&mut h, "person:Cid") && !shows(&mut h, &format!("unnamed-face:{}:1", elsewhere.0)), "nor is a photo elsewhere");
     click(&mut h, "person:Ann");
     assert!(shows(&mut h, &format!("person-face:{}:0", imported.0)), "the card opens on their face");
+    exec(&mut h, "view.back", json!({}));
+    click(&mut h, "person:Bea");
+    assert!(shows(&mut h, &format!("person-face:{}:0", browsed.0)), "a browsed file's card opens on its face too");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// In a browsed folder the People view has the grid's folder bar: the path (a part of it opens that folder), Include
-/// subfolders, and how many photos are left out because they are not in the library. Using it stays in People. Other
+/// subfolders, and how many photos are not searched for faces because they are not in the library. Using it stays in People. Other
 /// sources, and a person's page, have none.
 #[test]
 fn a_browsed_folder_shows_its_path_and_include_subfolders() {
@@ -184,7 +188,7 @@ fn a_browsed_folder_shows_its_path_and_include_subfolders() {
     set_faces(&mut h, below, vec![face(0.1, Some("Bea"))]);
     exec(&mut h, "view.people", json!({}));
     assert!(shows(&mut h, "grid:folderHeader") && !shows(&mut h, "button:addToLibrary"));
-    assert!(shows(&mut h, "people:leftOut") && !shows(&mut h, "person:Bea"), "one is only browsed, and the bar says so");
+    assert!(shows(&mut h, "people:leftOut") && shows(&mut h, "person:Bea"), "one is only browsed, and the bar says so; its named face counts");
     exec(&mut h, "photo.addToLibrary", json!({"ids": [below.0]}));
     assert!(!shows(&mut h, "people:leftOut") && shows(&mut h, "person:Ann") && shows(&mut h, "person:Bea"));
     // without subfolders only the folder's own

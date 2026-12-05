@@ -336,25 +336,29 @@ const MAX_CONFIRMED: usize = 5000;
 
 /// `faces.person {name, more?, scope?: "view"}`: the faces named `name` (case-insensitively) across the library, and, when
 /// recognition is running, the unnamed faces that look most like them, to be confirmed one by one. `scope: "view"` lists
-/// both only from the photos the view shows ([`Session::people_filter`]); what "alike" is compared with stays every face
-/// of theirs, and `inLibrary` counts those.
+/// both only from the photos the view shows ([`Session::people_filter`]), a browsed folder's files not in the library
+/// included; what "alike" is compared with stays every face of theirs in the library, and `inLibrary` counts those.
 fn person(s: &mut Session, p: &Value) -> Result<Value> {
     const C: &str = "faces.person";
     let name = p.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).ok_or_else(|| bad(C, "missing `name`"))?;
     let key = name.to_lowercase();
     let limit = p.get("more").and_then(Value::as_u64).map_or(120, |n| usize::try_from(n).unwrap_or(120)).min(1000);
     let scope = scope_param(s, p, C)?;
-    let (mut shown, mut total, mut in_library, mut confirmed) = (name.to_string(), 0usize, 0usize, Vec::new());
-    for ph in s.catalog.photos().filter(|ph| ph.in_library()) {
+    let (mut shown, mut total, mut in_library, mut confirmed) = (None, 0usize, 0usize, Vec::new());
+    // a browsed folder's view shows files only browsed there too: their faces named in the files are this person's here
+    let in_view = |ph: &lightcraft_catalog::Photo| scope.as_ref().is_some_and(|v| v.contains(&ph.id));
+    for ph in s.catalog.photos().filter(|ph| ph.in_library() || (ph.local && !ph.deleted && in_view(ph))) {
         for (index, r) in ph.meta.regions.iter().enumerate() {
             let Some(n) = r.name.as_deref().filter(|n| r.kind == lightcraft_meta::RegionKind::Face && n.trim().to_lowercase() == key) else {
                 continue;
             };
-            if in_library == 0 {
-                shown = n.trim().to_string();
+            if shown.is_none() || (in_library == 0 && ph.in_library()) {
+                shown = Some(n.trim().to_string());
             }
-            in_library += 1;
-            if scope.as_ref().is_some_and(|v| !v.contains(&ph.id)) {
+            if ph.in_library() {
+                in_library += 1;
+            }
+            if scope.is_some() && !in_view(ph) {
                 continue;
             }
             total += 1;
@@ -364,6 +368,7 @@ fn person(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     let similar = if in_library > 0 { imp::similar(s, &key, limit, scope.as_ref()) } else { Similar { items: Vec::new(), ready: false, pending: 0 } };
+    let shown = shown.unwrap_or_else(|| name.to_string());
     Ok(
         json!({"name": shown, "total": total, "inLibrary": in_library, "confirmed": confirmed, "more": similar.items, "ready": similar.ready, "pendingPhotos": similar.pending}),
     )
