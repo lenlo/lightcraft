@@ -4801,9 +4801,9 @@ fn a_broken_link_before_dotdot_is_an_error() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Photos moved outside LightCraft and then shown in a folder view have Local records there: Find
-/// Missing Photos relinks the library's photos to those files and the Local records give way, so
-/// no file shows twice. One rated while browsing holds its file, and its photo stays missing.
+/// Photos copied elsewhere outside LightCraft, shown in a folder view there, and then deleted at the old place have
+/// Local records there: Find Missing Photos relinks the library's photos to those files and the Local records give
+/// way, so no file shows twice. One rated while browsing holds its file, and its photo stays missing.
 #[test]
 fn find_missing_takes_files_browsed_in_local_without_showing_them_twice() {
     let dir = temp_dir("missing-local");
@@ -4814,11 +4814,16 @@ fn find_missing_takes_files_browsed_in_local_without_showing_them_twice() {
     }
     let mut s = Session::new().with_fs();
     s.execute("library.import", &json!({"paths": [dir.join("old").to_string_lossy()]})).unwrap();
+    // copied there and looked at in Local before the originals were deleted (a browse once they are gone relinks the
+    // photos itself)
     for n in ["a.png", "b.png"] {
-        std::fs::rename(dir.join("old").join(n), dir.join("new").join(n)).unwrap();
+        std::fs::copy(dir.join("old").join(n), dir.join("new").join(n)).unwrap();
     }
     let new = dir.join("new").to_string_lossy().to_string();
     s.execute("library.browse", &json!({"path": new})).unwrap();
+    for n in ["a.png", "b.png"] {
+        std::fs::remove_file(dir.join("old").join(n)).unwrap();
+    }
     let records = |s: &Session, name: &str| {
         let path = dir.join("new").join(name).to_string_lossy().to_string();
         s.catalog
@@ -4849,5 +4854,47 @@ fn find_missing_takes_files_browsed_in_local_without_showing_them_twice() {
     assert_eq!(records(&s, "a.png"), [(false, 0)]);
     assert!(s.execute("photo.relink", &json!({"id": b.0, "path": path("b.png")})).is_err(), "the rated record keeps its file");
     assert_eq!(records(&s, "b.png"), [(true, 3)]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Photos moved to another folder by another app follow their files when that folder is browsed: the library's
+/// photo (with its virtual copy) is relinked there, found by content, instead of a second record of the same
+/// picture without its ratings, faces or edits. A file only copied there (the original still in place) is a
+/// photo of its own.
+#[test]
+fn browsing_a_folder_photos_were_moved_to_relinks_them_there() {
+    let dir = temp_dir("browse-moved");
+    std::fs::create_dir_all(dir.join("old")).unwrap();
+    std::fs::create_dir_all(dir.join("new")).unwrap();
+    for (n, seed) in [("a.png", 1), ("b.png", 2)] {
+        write_png(&dir.join("old").join(n), seed);
+    }
+    let mut s = Session::new().with_fs();
+    s.execute("library.import", &json!({"paths": [dir.join("old").to_string_lossy()]})).unwrap();
+    let id = |s: &Session, n: &str| s.catalog.photos().find(|p| p.file_name == n).map(|p| p.id).unwrap();
+    let (a, b) = (id(&s, "a.png"), id(&s, "b.png"));
+    s.execute("photo.rate", &json!({"ids": [a.0], "rating": 4})).unwrap();
+    s.execute("photo.virtualCopy", &json!({"ids": [a.0]})).unwrap();
+    std::fs::rename(dir.join("old/a.png"), dir.join("new/a.png")).unwrap();
+    std::fs::copy(dir.join("old/b.png"), dir.join("new/b.png")).unwrap();
+
+    let r = s.execute("library.browse", &json!({"path": dir.join("new").to_string_lossy()})).unwrap();
+    let at = |s: &Session, n: &str| {
+        let path = dir.join("new").join(n).to_string_lossy().to_string();
+        let mut v: Vec<_> = s
+            .catalog
+            .photos()
+            .filter(|p| !p.deleted && matches!(&p.source, lightcraft_catalog::Source::File { path: f } if *f == path))
+            .map(|p| (p.id, p.local))
+            .collect();
+        v.sort();
+        v
+    };
+    let new_a = at(&s, "a.png");
+    assert_eq!(new_a.len(), 2, "the photo and its virtual copy, and no Local record: {new_a:?} {r}");
+    assert!(new_a.iter().all(|(_, local)| !local) && new_a.iter().any(|(i, _)| *i == a), "{new_a:?}");
+    assert_eq!(s.catalog.photo(a).map(|p| p.rating), Some(4), "it keeps its rating");
+    let new_b = at(&s, "b.png");
+    assert!(new_b.len() == 1 && new_b[0].1 && new_b[0].0 != b, "a copy is browsed as a file of its own: {new_b:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
