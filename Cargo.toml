@@ -210,19 +210,21 @@ png = { opt-level = 3 }
 miniz_oxide = { opt-level = 3 }
 
 # Keep the complete egui family and native event bridge on reviewed fork commits.
+# TEMPORARY (lennart only, never in a PR to main): lenlo/egui e5bf5c10 is storytold/egui 07c20531 plus
+# the macOS Ctrl+D/T/O/Y text keys of storytold/egui#102. Revert once LightCraft's egui rev includes #102.
 [patch.crates-io]
-ecolor = { git = "https://github.com/storytold/egui.git", rev = "07c20531f89717e461c0f387dd1f9649553f9321" }
-emath = { git = "https://github.com/storytold/egui.git", rev = "07c20531f89717e461c0f387dd1f9649553f9321" }
-epaint = { git = "https://github.com/storytold/egui.git", rev = "07c20531f89717e461c0f387dd1f9649553f9321" }
-epaint_default_fonts = { git = "https://github.com/storytold/egui.git", rev = "07c20531f89717e461c0f387dd1f9649553f9321" }
-egui = { git = "https://github.com/storytold/egui.git", rev = "07c20531f89717e461c0f387dd1f9649553f9321" }
-egui-winit = { git = "https://github.com/storytold/egui.git", rev = "07c20531f89717e461c0f387dd1f9649553f9321" }
-egui-wgpu = { git = "https://github.com/storytold/egui.git", rev = "07c20531f89717e461c0f387dd1f9649553f9321" }
-egui_glow = { git = "https://github.com/storytold/egui.git", rev = "07c20531f89717e461c0f387dd1f9649553f9321" }
-egui_extras = { git = "https://github.com/storytold/egui.git", rev = "07c20531f89717e461c0f387dd1f9649553f9321" }
-egui_kittest = { git = "https://github.com/storytold/egui.git", rev = "07c20531f89717e461c0f387dd1f9649553f9321" }
-egui_system_font_provider = { git = "https://github.com/storytold/egui.git", rev = "07c20531f89717e461c0f387dd1f9649553f9321" }
-eframe = { git = "https://github.com/storytold/egui.git", rev = "07c20531f89717e461c0f387dd1f9649553f9321" }
-egui_demo_lib = { git = "https://github.com/storytold/egui.git", rev = "07c20531f89717e461c0f387dd1f9649553f9321" }
-egui_inspection = { git = "https://github.com/storytold/egui.git", rev = "07c20531f89717e461c0f387dd1f9649553f9321" }
+ecolor = { git = "https://github.com/lenlo/egui.git", rev = "e5bf5c101f13f55215ba1f31f2e702f1203e6bdb" }
+emath = { git = "https://github.com/lenlo/egui.git", rev = "e5bf5c101f13f55215ba1f31f2e702f1203e6bdb" }
+epaint = { git = "https://github.com/lenlo/egui.git", rev = "e5bf5c101f13f55215ba1f31f2e702f1203e6bdb" }
+epaint_default_fonts = { git = "https://github.com/lenlo/egui.git", rev = "e5bf5c101f13f55215ba1f31f2e702f1203e6bdb" }
+egui = { git = "https://github.com/lenlo/egui.git", rev = "e5bf5c101f13f55215ba1f31f2e702f1203e6bdb" }
+egui-winit = { git = "https://github.com/lenlo/egui.git", rev = "e5bf5c101f13f55215ba1f31f2e702f1203e6bdb" }
+egui-wgpu = { git = "https://github.com/lenlo/egui.git", rev = "e5bf5c101f13f55215ba1f31f2e702f1203e6bdb" }
+egui_glow = { git = "https://github.com/lenlo/egui.git", rev = "e5bf5c101f13f55215ba1f31f2e702f1203e6bdb" }
+egui_extras = { git = "https://github.com/lenlo/egui.git", rev = "e5bf5c101f13f55215ba1f31f2e702f1203e6bdb" }
+egui_kittest = { git = "https://github.com/lenlo/egui.git", rev = "e5bf5c101f13f55215ba1f31f2e702f1203e6bdb" }
+egui_system_font_provider = { git = "https://github.com/lenlo/egui.git", rev = "e5bf5c101f13f55215ba1f31f2e702f1203e6bdb" }
+eframe = { git = "https://github.com/lenlo/egui.git", rev = "e5bf5c101f13f55215ba1f31f2e702f1203e6bdb" }
+egui_demo_lib = { git = "https://github.com/lenlo/egui.git", rev = "e5bf5c101f13f55215ba1f31f2e702f1203e6bdb" }
+egui_inspection = { git = "https://github.com/lenlo/egui.git", rev = "e5bf5c101f13f55215ba1f31f2e702f1203e6bdb" }
 winit = { git = "https://github.com/storytold/winit.git", rev = "a517b3846ee8457d84ee4975110bfda6797c44dc" }
