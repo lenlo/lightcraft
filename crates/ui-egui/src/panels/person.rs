@@ -130,21 +130,47 @@ pub(crate) fn show_photos(app: &mut LightcraftApp, name: &str, everywhere: bool)
 pub(crate) fn back_from_photos(app: &mut LightcraftApp) -> bool {
     let Some(p) = app.ui.person_photos.take().filter(|p| p.shown(&app.session)) else { return false };
     let everywhere = p.before.is_some();
-    let s = &mut app.session;
     if let Some((place, filter)) = p.before {
-        // (an album deleted meanwhile: the library)
-        let gone = matches!(place.source, lightcraft_engine::LibrarySource::Album(a) if s.catalog.album(a).is_none());
-        s.source = if gone { lightcraft_engine::LibrarySource::All } else { place.source };
-        s.browse = place.browse;
-        s.library_folder = place.library_folder;
-        s.filter = filter;
+        put_back(&mut app.session, place, filter);
     }
-    s.filter.person = None;
-    s.keep_active_in_view();
+    app.session.filter.person = None;
+    app.session.keep_active_in_view();
     app.ui.view = crate::state::ViewMode::People;
     app.ui.person_page = Some(p.name);
     app.ui.person_everywhere = everywhere.then(|| crate::people_scope(&app.session));
     true
+}
+
+/// Show `place` with `filter` again (an album deleted meanwhile: the library).
+fn put_back(s: &mut lightcraft_engine::Session, place: Place, filter: lightcraft_catalog::Filter) {
+    let gone = matches!(place.source, lightcraft_engine::LibrarySource::Album(a) if s.catalog.album(a).is_none());
+    s.source = if gone { lightcraft_engine::LibrarySource::All } else { place.source };
+    s.browse = place.browse;
+    s.library_folder = place.library_folder;
+    s.filter = filter;
+}
+
+/// What the People view showed when a photo was opened from it: the source, the filter and whether a person's page showed
+/// the whole library's faces. Opening a photo may show another source (the library, or the photo's own folder);
+/// Escape puts this back.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OpenedFrom {
+    place: Place,
+    filter: lightcraft_catalog::Filter,
+    everywhere: bool,
+}
+
+impl OpenedFrom {
+    pub(crate) fn of(app: &LightcraftApp) -> Self {
+        OpenedFrom { place: Place::of(&app.session), filter: app.session.filter.clone(), everywhere: app.ui.person_everywhere.is_some() }
+    }
+
+    /// Show it again, with the photo looked at last kept active when it is among its photos.
+    pub(crate) fn put_back(self, app: &mut LightcraftApp) {
+        put_back(&mut app.session, self.place, self.filter);
+        app.session.keep_active_in_view();
+        app.ui.person_everywhere = self.everywhere.then(|| crate::people_scope(&app.session));
+    }
 }
 
 /// What the page's faces are from: the photos the view shows ([`crate::people_scope`]), or `None`, the whole library.
@@ -759,6 +785,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
     if let Some((what, f)) = hit {
         match what {
             Hit::Open { .. } | Hit::OpenMore => {
+                let from = OpenedFrom::of(app);
                 // the loupe's neighbours are not the folder or album shown last: a suggested face shows in its own
                 // folder, as Show in Folders does; one of the person's in their photos
                 if scope(app).is_some() {
@@ -775,6 +802,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
                 }
                 // Escape comes back to this page; the People button to everyone, with this person next to its title
                 app.ui.person_from = Some((Some(shown_name.clone()), f.photo));
+                app.ui.person_opened_from = Some(from);
                 app.ui.last_person = Some(shown_name.clone());
                 app.ui.person_page = None;
             }

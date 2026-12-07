@@ -376,3 +376,42 @@ fn a_selection_out_of_the_new_scope_is_not_named() {
     assert!(regions.iter().all(|r| r.name.is_none()), "the face out of scope was not named: {regions:?}");
     assert!(h.app.ui.unnamed_selected.is_empty(), "and it is no longer selected");
 }
+
+/// Looking at a photo from a person's page set to All Photos in a browsed folder: Escape finds the page as it was, All
+/// Photos in that folder, not the faces of the folder the photo is in.
+#[test]
+fn looking_at_a_photo_from_all_of_a_persons_faces_comes_back_to_them() {
+    let mut h = demo();
+    let elsewhere = h.app.session.catalog.photos().map(|p| p.id).next().unwrap();
+    set_faces(&mut h, elsewhere, vec![face(0.1, Some("Ann"))]);
+    let dir = std::env::temp_dir().join(format!("lc-ui-people-all-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let o = lightcraft_engine::export::ExportOptions { format: lightcraft_engine::export::ExportFormat::Png, ..Default::default() };
+    let img = lightcraft_raster::Rgba8::from_fn(24, 16, |x, y| [(x * 9) as u8, (y * 12) as u8, 7, 255]);
+    std::fs::write(dir.join("p.png"), lightcraft_engine::export::encode_image(&img, &o).unwrap()).unwrap();
+    exec(&mut h, "library.browse", json!({"path": dir.to_string_lossy()}));
+    let here = h.app.session.visible_cloned()[0];
+    set_faces(&mut h, here, vec![face(0.1, Some("Ann"))]);
+    let (source, browse) = (h.app.session.source, h.app.session.browse.clone());
+    exec(&mut h, "view.people", json!({}));
+    click(&mut h, "person:Ann");
+    faces_from(&mut h, "everywhere");
+    let tile = |id: PhotoId| format!("person-face:{}:0", id.0);
+    assert!(shows(&mut h, &tile(elsewhere)), "all of theirs in the library");
+    let at = h.app.widgets.iter().rev().find(|(w, _)| *w == tile(elsewhere)).map(|(_, r)| r.center()).expect("their face");
+    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    for _ in 0..2 {
+        h.events.extend([egui::Event::PointerMoved(at), button(true), button(false)]);
+        h.step();
+    }
+    h.step();
+    assert_eq!((h.app.ui.view, h.app.session.active()), (ViewMode::Detail, Some(elsewhere)));
+    h.request("ui.key", json!({"key": "escape"}), T);
+    h.step();
+    h.step();
+    assert_eq!((h.app.ui.view, h.app.ui.person_page.as_deref()), (ViewMode::People, Some("Ann")));
+    assert!(shows(&mut h, &tile(elsewhere)) && shows(&mut h, "dropdown:personFaces"), "still all of theirs");
+    assert_eq!((h.app.session.source, h.app.session.browse.clone(), h.app.session.filter.person.as_deref()), (source, browse, None), "in the folder");
+    let _ = std::fs::remove_dir_all(&dir);
+}

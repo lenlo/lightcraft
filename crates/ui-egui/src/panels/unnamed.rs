@@ -336,9 +336,11 @@ pub fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed, i: usize
             app.ui.unnamed_name = before.name;
             app.ui.unnamed_focus = false;
         }
+        let from = super::person::OpenedFrom::of(app);
         super::person::open_unnamed(app, f.photo);
-        // Escape comes back to the faces
+        // Escape comes back to the faces, of the photos shown then
         app.ui.person_from = Some((None, f.photo));
+        app.ui.person_opened_from = Some(from);
     } else if host.clicked() {
         let shift = ui.input(|i| i.modifiers.shift);
         app.ui.unnamed_before_click = Some(crate::state::UnnamedBeforeClick {

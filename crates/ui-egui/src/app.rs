@@ -300,6 +300,7 @@ impl LightcraftApp {
             state::ViewMode::Detail | state::ViewMode::Compare | state::ViewMode::Survey | state::ViewMode::Reference | state::ViewMode::People
         ) {
             self.ui.person_from = None;
+            self.ui.person_opened_from = None;
         }
         // the way back from Show photos lasts while those photos are shown, in the grid or the loupe
         if let Some(p) = &self.ui.person_photos

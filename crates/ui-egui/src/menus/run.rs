@@ -508,6 +508,7 @@ fn ui_commands_2(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Val
                 app.ui.last_person = Some(name);
             }
             app.ui.person_from = None;
+            app.ui.person_opened_from = None;
             app.ui.view = ViewMode::People;
             // and the source they come from (null: the whole library)
             let people = app.caches.people(&app.session).len();
@@ -585,6 +586,7 @@ fn ui_commands_2(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Val
             };
             app.ui.view = ViewMode::People;
             app.ui.person_from = None;
+            app.ui.person_opened_from = None;
             app.ui.person_page = Some(name.to_string());
             let everywhere = p.get("everywhere").and_then(Value::as_bool).unwrap_or(false);
             app.ui.person_everywhere = everywhere.then(|| crate::people_scope(&app.session));
@@ -1854,6 +1856,10 @@ fn view_back_command(app: &mut LightcraftApp, ctx: &egui::Context) -> Result<Val
         // other photos in the loupe; any other to the grid it came from
         match app.ui.person_from.take() {
             Some((name, _)) => {
+                // what the People view showed then: opening the photo may have shown the library, or its folder
+                if let Some(from) = app.ui.person_opened_from.take() {
+                    from.put_back(app);
+                }
                 app.ui.view = ViewMode::People;
                 app.ui.person_page = name;
             }
