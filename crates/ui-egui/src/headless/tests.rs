@@ -954,6 +954,93 @@ fn a_label_click_or_another_photo_ends_the_placing_of_an_added_box() {
     assert!(h.app.ui.placing_face.is_none(), "{:?}", h.app.ui.placing_face);
 }
 
+/// A demo loupe of this size on its first photo with one unnamed face box, and recognition's guess of `name` for it, as
+/// the background indexer would leave it (and no pump to turn it off).
+fn loupe_with_a_guess(size: [f32; 2], rect: lightcraft_geom::Rect, name: &str) -> (Headless, lightcraft_catalog::PhotoId) {
+    use crate::dialogs::faces::{Hint, Hints};
+    use lightcraft_catalog::Op;
+    let mut h = demo(size);
+    let t = Duration::from_secs(10);
+    let id = h.app.session.active().unwrap();
+    let mut meta = h.app.session.catalog.photo(id).unwrap().meta.clone();
+    meta.regions = vec![lightcraft_meta::Region { rect, kind: lightcraft_meta::RegionKind::Face, name: None, description: None }];
+    h.app.session.commit("setup", Op::SetMeta { id, meta: Box::new(meta) }).unwrap();
+    h.request("ui.set", json!({"view": "detail", "right": "none"}), t);
+    h.app.ui.face_boxes = true;
+    let guess = Hint { suggestion: Some((name.into(), 0.9)), candidates: vec![(name.into(), 0.9)] };
+    let hints = Hints { by_index: [(0, guess)].into_iter().collect() };
+    h.app.caches.faces_next_pump = f64::INFINITY;
+    h.app.caches.faces_active = true;
+    h.app.caches.face_hints = Some((id.0, h.app.session.catalog.revision, h.app.caches.faces_indexed, std::sync::Arc::new(hints)));
+    h.settle(SETTLE);
+    (h, id)
+}
+
+/// A guessed name ("Ann?") is confirmed in one click on the ✓ beside it, as one undo step.
+#[test]
+fn a_guessed_face_name_is_confirmed_in_one_click() {
+    let (mut h, id) = loupe_with_a_guess([1400.0, 900.0], lightcraft_geom::Rect { x0: 0.3, y0: 0.3, x1: 0.5, y1: 0.6 }, "Ann");
+    let t = Duration::from_secs(10);
+    let undo = h.app.session.undo.len();
+    let r = h.request("ui.clickWidget", json!({"id": "regionConfirm:0"}), t);
+    assert_eq!(r["ok"], true, "{r}");
+    h.step();
+    h.step();
+    assert_eq!(h.app.session.catalog.photo(id).unwrap().meta.regions[0].name.as_deref(), Some("Ann"));
+    assert_eq!(h.app.session.undo.len(), undo + 1);
+    assert!(h.app.ui.name_edit.is_none(), "no name box is opened");
+}
+
+/// A confirmation the engine refuses (a name it will not take) says so instead of doing nothing.
+#[test]
+fn a_refused_face_name_confirmation_is_shown() {
+    let (mut h, id) = loupe_with_a_guess([1400.0, 900.0], lightcraft_geom::Rect { x0: 0.3, y0: 0.3, x1: 0.5, y1: 0.6 }, &"x".repeat(201));
+    let r = h.request("ui.clickWidget", json!({"id": "regionConfirm:0"}), Duration::from_secs(10));
+    assert_eq!(r["ok"], true, "{r}");
+    h.step();
+    h.step();
+    assert!(h.app.session.catalog.photo(id).unwrap().meta.regions[0].name.is_none(), "nothing was named");
+    assert!(h.app.ui.toast.is_some(), "the refusal is shown");
+}
+
+/// A ✓ with the keyboard focus hands it to the face's label when it names the face (the ✓ is gone then), so the focus
+/// is not lost.
+#[test]
+fn a_confirm_button_hands_its_focus_to_the_label() {
+    let t = Duration::from_secs(10);
+    let (mut h, id) = loupe_with_a_guess([1400.0, 900.0], lightcraft_geom::Rect { x0: 0.3, y0: 0.3, x1: 0.5, y1: 0.6 }, "Ann");
+    // the keyboard focus is on the ✓ (as a Tab to it would leave it), and Enter presses it
+    let (check, label) = (egui::Id::unique("regionConfirm:0"), egui::Id::unique("regionLabel:0"));
+    craft::ui::runtime::focus::request(&h.view.ctx, craft::ui::runtime::focus::FocusTarget::Id(check));
+    h.step();
+    h.step();
+    assert_eq!(h.view.ctx.memory(|m| m.focused()), Some(check), "the ✓ has the focus before it is pressed");
+    h.request("ui.key", json!({"key": "Enter"}), t);
+    h.step();
+    h.step();
+    assert_eq!(h.app.session.catalog.photo(id).unwrap().meta.regions[0].name.as_deref(), Some("Ann"));
+    assert_eq!(h.view.ctx.memory(|m| m.focused()), Some(label), "the label has the focus");
+}
+
+/// A guessed name wider than the loupe is cut short so its ✓ stays in view, and the ✓ still gives the whole name.
+#[test]
+fn a_long_guessed_name_keeps_its_confirm_button_in_view() {
+    let t = Duration::from_secs(10);
+    let long = "Anna Maria Margareta Lövstrand-Johansson von Hohenzollern-Sigmaringen ".repeat(2).trim().to_string();
+    let (mut h, id) = loupe_with_a_guess([900.0, 700.0], lightcraft_geom::Rect { x0: 0.6, y0: 0.4, x1: 0.8, y1: 0.7 }, &long);
+    let w = h.request("ui.widgets", json!({"filter": "regionConfirm:0"}), t);
+    let r = w["result"][0]["rect"].as_array().unwrap_or_else(|| panic!("the ✓ is registered: {w}"));
+    let v: Vec<f32> = r.iter().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
+    let check = egui::Rect::from_min_size(egui::pos2(v[0], v[1]), egui::vec2(v[2], v[3]));
+    let canvas = h.app.canvas_rect.expect("canvas");
+    assert!(canvas.contains_rect(check), "the ✓ is in view: {check:?} in {canvas:?}");
+    let r = h.request("ui.clickWidget", json!({"id": "regionConfirm:0"}), t);
+    assert_eq!(r["ok"], true, "{r}");
+    h.step();
+    h.step();
+    assert_eq!(h.app.session.catalog.photo(id).unwrap().meta.regions[0].name.as_deref(), Some(long.as_str()));
+}
+
 /// Adding a face model: the dialog shows the file's terms, the model is installed only once they are
 /// accepted, and a file LightCraft cannot use only says why.
 #[test]

@@ -243,6 +243,12 @@ fn hot_box(ui: &egui::Ui, boxes: &[(lightcraft_geom::Rect, Rect)], dragged: Opti
     hot
 }
 
+/// Whether the "Add name" invitation `label` of the box `rect` shows with the pointer there: while it is on the box *or
+/// on the label* (and the gap between), so the label can be reached.
+fn invitation_shown(rect: Rect, label: Rect, pointer: Option<Pos2>) -> bool {
+    pointer.is_some_and(|h| rect.union(label).expand(3.0).contains(h))
+}
+
 /// Each box's label: its name, a guess or (on hover) the invitation to name it, placed in the regions' order (so
 /// they don't move with the pointer), each clear of those before it.
 fn layout_labels(
@@ -277,10 +283,14 @@ fn layout_labels(
                 (None, Some((n, _))) if is_face && !dragging => Some(n.clone()),
                 _ => None,
             };
-            // a name wider than the view is cut short with …, so the label (and a guess's ✓) stays in view; the ✓
-            // still gives the whole name
+            // a guess wider than the view is cut short with …, so its label and ✓ stay in view; the ✓ still gives the
+            // whole name (a name or an invitation is laid out as it was)
             let extra = vec2(if confirm.is_some() { CONFIRM_WIDTH } else { 0.0 }, 0.0);
-            let galley = crate::widgets::one_line(p, &text, t.font(13.0), color, clip.width() - pad.x * 2.0 - extra.x);
+            let galley = if confirm.is_some() {
+                crate::widgets::one_line(p, &text, t.font(13.0), color, clip.width() - pad.x * 2.0 - extra.x)
+            } else {
+                p.layout_no_wrap(text, t.font(13.0), color)
+            };
             // an invitation comes and goes with the pointer: it is placed after the names, clear of them all, and
             // never moves one
             if invitation {
@@ -292,11 +302,11 @@ fn layout_labels(
         })
         .collect();
     // An invitation shows only on hover, so a hidden one takes no room: each is clear of the names, and of the
-    // invitations before it of the boxes the pointer is on at once (which show together).
+    // invitations before it that show with it (the pointer on the box or on the label: [`invitation_shown`]).
     for (index, label) in labels.iter_mut().enumerate() {
         if let Some(l) = label.as_mut().filter(|l| l.invitation) {
             (l.rect, l.caret) = place_label(boxes[index].1, l.galley.size() + pad * 2.0, clip, &placed, caret);
-            if pointer.is_some_and(|h| boxes[index].1.expand(3.0).contains(h)) {
+            if invitation_shown(boxes[index].1, l.rect, pointer) {
                 placed.push(l.rect);
             }
         }
@@ -415,10 +425,8 @@ pub(super) fn region_overlay(
         let Some(Label { galley, color, fill_alpha, invitation, rect: label, caret: tip, confirm }) = labels[index].clone() else { continue };
         let is_face = r.kind == lightcraft_meta::RegionKind::Face;
         let hint = hints.and_then(|h| h.by_index.get(&index));
-        let hovered = pointer.is_some_and(|h| rect.expand(3.0).contains(h));
         let editing_this = editing.as_ref().is_some_and(|e| e.photo == photo.id.0 && e.index == index);
-        // the invitation shows while the pointer is on the box *or on the label* (and the gap between), so it can be reached
-        if invitation && !(hovered || editing_this || pointer.is_some_and(|h| rect.union(label).expand(3.0).contains(h))) {
+        if invitation && !(editing_this || invitation_shown(rect, label, pointer)) {
             continue;
         }
         let fill = Color32::from_rgba_unmultiplied(56, 56, 56, fill_alpha);
@@ -430,10 +438,12 @@ pub(super) fn region_overlay(
         }
         p.galley(label.min + pad, galley, color);
         let check = confirm.as_ref().map(|_| confirm_button(label, pad));
+        let mut label_stop = None;
         if is_face && live.is_none() {
             // a click on the label opens the name box, filled with the name or the guess (the ✓ is its own button)
             let text_part = check.map_or(label, |c| Rect::from_min_max(label.min, pos2(c.left() - 2.0, label.bottom())));
             let resp = Hit::new(&format!("regionLabel:{index}"), crate::i18n::tr("Click to name this face")).show_at(ui, text_part);
+            label_stop = Some(resp.id);
             if resp.on_hover_text(crate::i18n::tr("Click to name this face")).clicked() {
                 let start = r.name.clone().or_else(|| hint.and_then(|h| h.suggestion.as_ref().map(|(n, _)| n.clone()))).unwrap_or_default();
                 *editing = Some(crate::state::NameEdit { photo: photo.id.0, index, text: start, fresh: true });
@@ -451,7 +461,13 @@ pub(super) fn region_overlay(
             let (m, k) = (c.center(), 4.0);
             p.line_segment([m + vec2(-k, 0.0), m + vec2(-k * 0.3, k * 0.7)], mark);
             p.line_segment([m + vec2(-k * 0.3, k * 0.7), m + vec2(k, -k * 0.8)], mark);
+            let had_focus = resp.has_focus();
             if resp.on_hover_text(says).clicked() {
+                // the ✓ goes with the guess it confirms: a keyboard user's focus moves to the face's label, which now
+                // carries the name, instead of being lost
+                if let (true, Some(stop)) = (had_focus, label_stop) {
+                    craft::ui::runtime::focus::request(ui.ctx(), craft::ui::runtime::focus::FocusTarget::Id(stop));
+                }
                 edit = Some(RegionEdit::Name(index, who));
             }
         }
@@ -1616,6 +1632,64 @@ mod region_drag_tests {
         });
         output.textures_delta.clear();
         assert_eq!(against, Some(true), "the hovered face's invitation has its caret on the face");
+    }
+
+    /// Invitations that show together don't overlap, also when the pointer is on one's label inside another's box.
+    #[test]
+    fn invitations_shown_together_stay_apart() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        crate::theme::apply(&ctx);
+        let canvas = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0));
+        // the labels of these screen boxes, with the pointer where it is (nameless faces on a 100 × 100 photo)
+        let labels_of = |screen: &[Rect], pointer: Option<Pos2>| -> Vec<Rect> {
+            let boxes: Vec<(lightcraft_geom::Rect, Rect)> = screen
+                .iter()
+                .map(|s| {
+                    let n = |v: f32| f64::from(v) / 400.0;
+                    (lightcraft_geom::Rect { x0: n(s.left()), y0: n(s.top()), x1: n(s.right()), y1: n(s.bottom()) }, *s)
+                })
+                .collect();
+            let mut photo = lightcraft_catalog::Photo::new(
+                lightcraft_catalog::PhotoId(1),
+                lightcraft_catalog::Source::Demo { scene: 0 },
+                "a.jpg",
+                "JPEG",
+                100,
+                100,
+                "2026-10-01T00:00:00",
+            );
+            photo.meta.regions = boxes
+                .iter()
+                .map(|(rect, _)| lightcraft_meta::Region { rect: *rect, kind: lightcraft_meta::RegionKind::Face, name: None, description: None })
+                .collect();
+            let mut rects = Vec::new();
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(canvas), ..Default::default() }, |ui| {
+                let regions = RegionContext {
+                    photo: &photo,
+                    orient: lightcraft_geom::Orientation::Normal,
+                    hints: None,
+                    people: &[],
+                    setup: crate::panels::faces::Setup::Running,
+                    movable: true,
+                };
+                let labels = layout_labels(&ui.painter_at(canvas), &regions, &boxes, (false, pointer), canvas, (vec2(14.0, 7.0), 5.0));
+                rects = labels.iter().filter_map(|l| l.as_ref().map(|l| l.rect)).collect();
+            });
+            output.textures_delta.clear();
+            rects
+        };
+        // a small box A, and where its invitation goes
+        let a = Rect::from_min_max(pos2(100.0, 200.0), pos2(124.0, 224.0));
+        let label_a = labels_of(&[a], None)[0];
+        // a large box B that starts just above A's label's bottom edge, so the pointer on the foot of A's label is in
+        // B (and not near A), and whose own invitation, above it, would lie over A's label
+        let b = Rect::from_min_max(pos2(a.center().x - 50.0, label_a.bottom() - 6.0), pos2(a.center().x + 50.0, label_a.bottom() + 64.0));
+        let pointer = pos2(label_a.center().x, label_a.bottom() - 2.0);
+        assert!(b.contains(pointer) && !a.expand(3.0).contains(pointer), "the pointer is on A's label, in B and not near A");
+        let shown = labels_of(&[a, b], Some(pointer));
+        assert_eq!(shown[0], label_a, "A's invitation is where it was");
+        assert!(!shown[0].intersects(shown[1]), "{shown:?}");
     }
 
     /// A drag left over from another photo doesn't move a box of the one shown now, whether or not that photo has a
