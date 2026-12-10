@@ -817,6 +817,7 @@ Latin stays upright. Advanced Japanese composition remains open. Regression cove
 | 2026-12-05 | patch | LR-LIB-PEOPLE: a face the detector missed gets a box by hand (`photo.addFaceBox`, Photo ▸ Metadata ▸ Add Face Box and the loupe's menu; `faces.add` / `faces.remove`, #4112); status unchanged |
 | 2026-12-04 | patch | LR-EXP-METADATA: `app.export` `rights` writes a supplied creator, copyright notice and status, usage terms and copyright URL into the exported files only (#5067); status unchanged |
 | 2026-11-09 | patch | LR-MASK-BRUSH: a Density slider (`ui.brushDensity`, 1–100) caps what a stroke covers, live and committed; effect presets carry it (`tests/masking` `brush_density_caps_the_stroke`); status unchanged (🟡: no A/B brushes) |
+| 2026-12-05 | patch | LR-LIB-PEOPLE: a face the detector missed gets a box by hand (`photo.addFaceBox`, Photo ▸ Metadata ▸ Add Face Box and the loupe's menu; `faces.add` / `faces.remove`, #4112); status unchanged |
 | 2026-12-03 | patch | LR-FILT-TYPE: an Originals / Virtual copies choice in the filter bar (`library.filter` `virtualCopy`, #5029); status unchanged |
 | 2026-12-03 | patch | LR-FILT-LABEL: a No label choice in the filter bar shows the photos without a colour label (`library.filter` `unlabeled`, #5028); status unchanged |
 | 2026-12-01 | patch | MENU-VIEW-MAP ✅ → 🟡: the Map view's commands moved from View ▸ Map to Window ▸ Map, beside the Map panel toggles, because View is at the 40-row menu limit; Map View (⌘⌥3) is there too |
