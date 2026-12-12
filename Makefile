@@ -3,11 +3,11 @@ APPDIR=	~/Applications
 
 .PHONY: run build release save app clean-debug clean
 
-run:
-	cargo run --features heif --release -p $(NAME)
-
 build release:
 	cargo build --features heif --release -p $(NAME)
+
+run:
+	cargo run --features heif --release -p $(NAME)
 
 # LightCraft.app (opens from the Finder), ad-hoc signed. Also writes a DMG
 # and a CLI zip to dist/ as a side effect of the packager.
