@@ -173,7 +173,7 @@ fn local_folder_header_text_and_controls_do_not_overlap() {
                                     &mut app,
                                     ui,
                                     &browse,
-                                    &super::FolderPhotos::Grid { ids: &[], local_n, missing_n: 0, count: &counted },
+                                    &super::FolderPhotos::Grid { ids: &[], local_n, missing: &[], count: &counted },
                                 );
                                 let (grid, _) = ui.allocate_exact_size(vec2(ui.available_width(), 100.0), egui::Sense::hover());
                                 assert!(grid.top() >= header.bottom(), "wrapped controls must reserve space above the grid");
