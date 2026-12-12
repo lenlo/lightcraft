@@ -9,6 +9,13 @@
 
 ## Unreleased
 
+### Local photos can be moved between folders
+- Photos you only browse in Local can now be moved to another folder without adding them to My Photos first: drag them
+  onto a folder in the sidebar, or use Move to Folder…. They stay Local, with their ratings and edits, and Undo moves
+  them back. Folders under **Local** now take dropped photos too, as those under Folders did.
+- Moving a Local photo or its folder no longer counts as a change to the photo, so records of photos you only looked at
+  are still forgotten once their folder hasn't been browsed for a while (Settings ▸ Performance ▸ Local folders).
+
 ### The tool strip's buttons no longer overlap in a short window
 - In a short window or at a large interface zoom, Keywords and Info on the right-hand tool strip were drawn over More
   and History & Activity, and More could disappear under the Keywords icon. When there isn't room for both groups,
