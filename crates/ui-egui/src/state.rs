@@ -538,9 +538,13 @@ pub struct UiState {
     /// Local sidebar locations hidden with “Remove from Local” (folders on disk are untouched).
     pub hidden_locations: Vec<String>,
     /// Copies opened in an external editor this session (reloaded when the window is focused
-    /// again), and whether the window had focus last frame.
+    /// again).
     #[serde(skip)]
     pub external_edits: Vec<u64>,
+    /// Those whose read failure has been reported, so each focus doesn't report it again.
+    #[serde(skip)]
+    pub external_failed: Vec<u64>,
+    /// Whether the window had focus last frame.
     #[serde(skip)]
     pub was_focused: bool,
     /// When the watched folder was last scanned (monotonic app time, so a hidden window keeps
@@ -572,6 +576,11 @@ pub struct UiState {
     /// preview ([`lightcraft_pipeline::Overlay::for_control`]).
     #[serde(skip)]
     pub alt_held: bool,
+    /// The crop as it stood when a Straighten slider or Angle field drag began, so every step of
+    /// that drag is measured against the drawn crop rather than the previous step's shrunken one
+    /// (issue #1794).
+    #[serde(skip)]
+    pub crop_angle_from: Option<lightcraft_geom::CropGeometry>,
     pub search: String,
     /// Focus the search field on the next frame (Edit → Find…).
     #[serde(skip)]
@@ -1006,7 +1015,9 @@ impl Default for UiState {
             dragging_control: None,
             dragging_interaction: None,
             alt_held: false,
+            crop_angle_from: None,
             external_edits: Vec::new(),
+            external_failed: Vec::new(),
             was_focused: true,
             auto_import_at: 0.0,
             auto_import_error: None,

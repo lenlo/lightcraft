@@ -1,13 +1,6 @@
 # What's new in LightCraft
 
-## 2026-12-02
-
-### Lightroom catalogs with undated photos import again
-- A Lightroom Classic catalog with photos of unknown date (stored as `0000-00-00T00:00:00`) no longer stops the whole
-  import with "not a date". Those photos keep the capture time their file gives them, and the import report lists
-  each one under its warnings (issue #5001).
-
-## Unreleased
+## 0.23.0 (2026-12-13)
 
 ### Local photos can be moved between folders
 - Photos you only browse in Local can now be moved to another folder without adding them to My Photos first: drag them
@@ -225,6 +218,13 @@
   doesn't know), pick it yourself: Optics ▸ Lens Profile lists the lenses that fit your camera's mount, and typing
   narrows the list. The photo's Lens field takes the profile's name, and the choice stays when the file is read
   again (issue #1049).
+
+## 2026-12-02
+
+### Lightroom catalogs with undated photos import again
+- A Lightroom Classic catalog with photos of unknown date (stored as `0000-00-00T00:00:00`) no longer stops the whole
+  import with "not a date". Those photos keep the capture time their file gives them, and the import report lists
+  each one under its warnings (issue #5001).
 
 ## 2026-12-01
 
