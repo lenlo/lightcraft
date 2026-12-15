@@ -54,13 +54,8 @@ fn flatten<'a>(
             Some(l) => format!("{name}, {}", crate::i18n::color_label(&app.session.catalog, l)),
             None => name.clone(),
         };
-        let tip = if n.children.is_empty() { n.path.clone() } else { format!("{} ({})", n.path, crate::i18n::tr("includes the folders inside it")) };
-        let mut row = SideRow::new(id.clone(), "folder", name)
-            .spoken(spoken)
-            .count(Some(n.count))
-            .depth(depth)
-            .mark(n.label.map(crate::theme::label_color))
-            .tip(tip);
+        let mut row =
+            SideRow::new(id.clone(), "folder", name).spoken(spoken).count(Some(n.count)).depth(depth).mark(n.label.map(crate::theme::label_color));
         if !n.children.is_empty() {
             row = row.group(open, format!("libraryFolderToggle:{}", n.path));
         }
