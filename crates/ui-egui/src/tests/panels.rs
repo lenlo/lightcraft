@@ -1633,6 +1633,40 @@ fn the_grid_is_titled_after_the_folder() {
     assert_eq!(crate::i18n::source_title(&h.app.session), "All Photos");
 }
 
+/// A folder chosen under Folders is headed by where it is, as a Local folder is: a folder above it
+/// that Folders lists opens there, one it can't show on its own is only named.
+#[test]
+fn a_chosen_library_folder_is_headed_by_its_path() {
+    // the nas is a disk row of its own: Folders has no row for /Volumes above it
+    let mut h = folders_app(&["/Volumes/nas/trip/day1/a.jpg", "/Volumes/nas/trip/day2/b.jpg"]);
+    h.app.session.source = lightcraft_engine::LibrarySource::LibraryFolder;
+    h.app.session.library_folder = Some("/Volumes/nas/trip/day1".into());
+    h.settle(SETTLE);
+    let texts = h.painted_text();
+    for part in ["Volumes", "nas", "trip", "day1"] {
+        assert!(texts.iter().any(|t| t == part), "the header names {part}: {texts:?}");
+    }
+    click(&mut h, "crumb:0");
+    assert_eq!(h.app.session.library_folder.as_deref(), Some("/Volumes/nas/trip/day1"), "a folder Folders has no row for opens nothing");
+    click(&mut h, "crumb:2");
+    assert_eq!(h.app.session.library_folder.as_deref(), Some("/Volumes/nas/trip"), "a folder Folders lists opens there");
+    assert_eq!(h.app.session.source, lightcraft_engine::LibrarySource::LibraryFolder);
+}
+
+/// Resting on a folder's row no longer covers the list with its path: that comes with Option held,
+/// and in the view's header once the folder is chosen.
+#[test]
+fn resting_on_a_folder_row_does_not_show_its_path() {
+    let mut h = folders_app(&["/pics/trip/a.jpg", "/pics/home/b.jpg"]);
+    click(&mut h, "libraryFolderToggle:/pics");
+    assert_eq!(h.request("ui.hoverWidget", json!({"id": "source:libfolder:/pics/trip"}), T)["ok"], true);
+    let rest_until = h.time() + f64::from(h.view.ctx.global_style().interaction.tooltip_delay) + 2.0;
+    while h.time() < rest_until {
+        h.step();
+        assert!(!h.painted_text().iter().any(|t| t.contains("/pics/trip")), "no path drawn at {}", h.time());
+    }
+}
+
 /// A folder that holds nothing itself and leads to one folder starts open: the tree opens down to
 /// where the library branches.
 #[test]

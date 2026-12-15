@@ -149,7 +149,7 @@ fn flatten(
     }
     let key = format!("local:{place}\u{1f}{path}");
     let id = format!("local:{path}");
-    rows.push(SideRow::new(id, "folder", name).key(key.clone()).depth(depth).group(open, format!("folderToggle:{path}")).tip(path));
+    rows.push(SideRow::new(id, "folder", name).key(key.clone()).depth(depth).group(open, format!("folderToggle:{path}")).path(path));
     meta.insert(key, Meta { path: path.to_string(), name: name.to_string(), depth, open, transient, place: place.to_string() });
     if open && depth < MAX_DEPTH.min(8) {
         for (n, p) in subfolders(ui, path).iter() {

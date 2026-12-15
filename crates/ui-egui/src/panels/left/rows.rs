@@ -362,6 +362,9 @@ pub(super) struct SideRow {
     pub mark: Option<egui::Color32>,
     /// What resting on the row says.
     pub tip: Option<String>,
+    /// Where the row's folder is on disk: said on the row only while Option (Alt) is held, as it
+    /// would cover the list on every rest; the view's header shows it once the folder is chosen.
+    pub path: Option<String>,
     /// The control-channel name of the row's disclosure triangle.
     pub toggle: Option<String>,
     /// List the row under the usual `source:`, `label:`, `count:` names.
@@ -389,6 +392,7 @@ impl SideRow {
             detail: None,
             mark: None,
             tip: None,
+            path: None,
             toggle: None,
             register: true,
             fill: None,
@@ -455,6 +459,12 @@ impl SideRow {
 
     pub(super) fn tip(mut self, tip: impl Into<String>) -> Self {
         self.tip = Some(tip.into());
+        self
+    }
+
+    /// The folder's place on disk, shown on the row while Option (Alt) is held ([`SideRow::path`]).
+    pub(super) fn path(mut self, path: impl Into<String>) -> Self {
+        self.path = Some(path.into());
         self
     }
 
@@ -999,6 +1009,8 @@ fn show_side_list(ui: &mut egui::Ui, spec: &SideSpec<'_>, source: &SideRows) -> 
     if album_drag {
         list = list.drag_payload(|drag: &ListDrag<String>| drag.grabbed.rsplit(':').next().and_then(|id| id.parse::<u64>().ok()).map(AlbumDrag));
     }
+    // a folder's path only while asked for: Option (Alt) held over the row
+    let show_paths = ui.input(|i| i.modifiers.alt);
     let out = list.show_items(ui, source, &mut |key, icx| {
         let item = &source.rows[source.index[key]];
         if item.fill.is_some() {
@@ -1010,8 +1022,10 @@ fn show_side_list(ui: &mut egui::Ui, spec: &SideSpec<'_>, source: &SideRows) -> 
             // declared disclosure-part response; no invented hit geometry.
             icx.part_opener(DISCLOSURE);
         }
-        if pinned.cut || item.tip.is_some() {
-            // the whole name where the pin cut it short, then what resting on the row says
+        let path = item.path.clone().filter(|_| show_paths);
+        if pinned.cut || item.tip.is_some() || path.is_some() {
+            // the whole name where the pin cut it short, then what resting on the row says, then
+            // (Option held) where the folder is
             let (full, cut, tip) = (item.label.clone(), pinned.cut, item.tip.clone());
             icx.tip(move |ui| {
                 if cut {
@@ -1019,6 +1033,9 @@ fn show_side_list(ui: &mut egui::Ui, spec: &SideSpec<'_>, source: &SideRows) -> 
                 }
                 if let Some(tip) = &tip {
                     ui.label(tip.as_str());
+                }
+                if let Some(path) = &path {
+                    ui.label(path.as_str());
                 }
             });
         }
