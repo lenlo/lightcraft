@@ -214,9 +214,18 @@ fn best(own: usize, size: Vec2, faces: &[Rect], clip: Rect, taken: &[Rect], care
 }
 
 /// Where one label goes, by its face, clear of `taken`: an invitation to name a face, which comes and goes with the
-/// pointer and moves no name.
+/// pointer and moves no name. The label of a face outside the view stays [`outside`] it.
 pub(in crate::panels::detail) fn place_label(face: Rect, size: Vec2, clip: Rect, taken: &[Rect], caret: f32) -> Spot {
+    if !face.intersects(clip) {
+        return outside(face, size, caret);
+    }
     best(0, size, &[face], clip, taken, caret).0
+}
+
+/// The label of a face outside the view: above it, out of view too. It is not moved in, and takes no room from the
+/// labels in view.
+pub(in crate::panels::detail) fn outside(face: Rect, size: Vec2, caret: f32) -> Spot {
+    Spot { rect: Rect::from_min_size(pos2(face.center().x - size.x / 2.0, face.top() - caret - size.y), size), side: Some(Side::Above) }
 }
 
 /// The names being arranged: (face index, label size) among `faces`, in view in `clip` and clear of `fixed`.

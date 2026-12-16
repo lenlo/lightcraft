@@ -356,6 +356,7 @@ fn local_records_of_library_photos_files_are_forgotten() {
             file_name: name.clone(),
             source: Source::File { path: new.join(name).to_string_lossy().to_string() },
             format: None,
+            kind: None,
         })
         .collect();
     s.commit("setup", Op::Batch { ops }).unwrap();

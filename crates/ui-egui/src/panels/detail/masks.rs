@@ -180,7 +180,19 @@ fn confirm_button(label: Rect, pad: egui::Vec2) -> Rect {
 /// before the press has become a drag.
 fn hot_box(ui: &egui::Ui, boxes: &[(lightcraft_geom::Rect, Rect)], dragged: Option<usize>, pointer: Option<Pos2>, clip: Rect) -> Option<usize> {
     let key = egui::Id::unique("region-hot");
-    let on_controls = |i: usize, h: Pos2| remove_button(boxes[i].1, clip).expand(2.0).contains(h) || handle_rects(boxes[i].1).any(|r| r.contains(h));
+    // (the × and the strip between it and the box, so a × beside the box can be reached across the gap)
+    let on_controls = |i: usize, h: Pos2| {
+        let rect = boxes[i].1;
+        let button = remove_button(rect, clip).expand(2.0);
+        let (left, right) = if button.center().x > rect.right() {
+            (rect.right().min(button.left()), button.right())
+        } else if button.center().x < rect.left() {
+            (button.left(), rect.left().max(button.right()))
+        } else {
+            (button.left(), button.right())
+        };
+        Rect::from_min_max(pos2(left, button.top()), pos2(right, button.bottom())).contains(h) || handle_rects(rect).any(|r| r.contains(h))
+    };
     let near = |i: usize, h: Pos2| boxes[i].1.expand(8.0).contains(h) || on_controls(i, h);
     let smallest = |of: &dyn Fn(usize) -> bool| (0..boxes.len()).filter(|&i| of(i)).min_by(|&a, &b| boxes[a].1.area().total_cmp(&boxes[b].1.area()));
     let shown: Option<usize> = ui.data(|d| d.get_temp(key));
@@ -251,7 +263,7 @@ fn layout_labels(
 ) -> Vec<Option<Label>> {
     let t = Tokens::get(p.ctx());
     // the labels are clear of every box's × (so a click on a label or its ✓ never reaches another box's ×)
-    let mut placed: Vec<Rect> = boxes.iter().map(|(_, b)| remove_button(*b, clip).expand(2.0)).collect();
+    let mut placed: Vec<Rect> = boxes.iter().filter(|(_, b)| b.intersects(clip)).map(|(_, b)| remove_button(*b, clip).expand(2.0)).collect();
     let mut labels: Vec<Option<Label>> = regions
         .photo
         .meta
@@ -308,7 +320,7 @@ fn layout_labels(
         if let Some(l) = label.as_mut().filter(|l| l.invitation && !l.shown) {
             let face = boxes[index].1;
             Spot { rect: l.rect, side: l.side } = place_label(face, l.galley.size() + pad * 2.0, clip, &placed, caret);
-            if pointed.is_none_or(|i| i == index) && pointer.is_some_and(|h| face.expand(3.0).contains(h)) {
+            if face.intersects(clip) && pointed.is_none_or(|i| i == index) && pointer.is_some_and(|h| face.expand(3.0).contains(h)) {
                 l.shown = true;
                 placed.push(l.rect);
                 showing.push(Invitation { photo, index, face, label: l.rect, side: l.side });
@@ -333,11 +345,20 @@ fn arrange_names(
     let size = |l: &Label| l.galley.size() + pad * 2.0 + vec2(if l.confirm.is_some() { CONFIRM_WIDTH } else { 0.0 }, 0.0);
     let names: Vec<(usize, egui::Vec2)> =
         labels.iter().enumerate().filter_map(|(index, l)| l.as_ref().filter(|l| !l.invitation).map(|l| (index, size(l)))).collect();
-    let spots = face_labels::arranged(ctx, &faces, &names, clip, placed, caret);
-    for ((index, _), spot) in names.iter().zip(spots) {
+    // the names of faces outside the view stay outside it, and take no room from those in view
+    let (shown, away): (Vec<(usize, egui::Vec2)>, Vec<(usize, egui::Vec2)>) =
+        names.into_iter().partition(|(index, _)| faces[*index].intersects(clip));
+    let spots = face_labels::arranged(ctx, &faces, &shown, clip, placed, caret);
+    for ((index, _), spot) in shown.iter().zip(spots) {
         if let Some(l) = labels[*index].as_mut() {
             (l.rect, l.side) = (spot.rect, spot.side);
             placed.push(spot.rect);
+        }
+    }
+    for (index, size) in away {
+        if let Some(l) = labels[index].as_mut() {
+            let spot = face_labels::outside(faces[index], size, caret);
+            (l.rect, l.side) = (spot.rect, spot.side);
         }
     }
 }
@@ -1327,7 +1348,7 @@ fn grip_gestures(
             if Some(mask) != active {
                 let _ = app.run("mask.select", json!({"id": mask}));
             }
-            let _ = app.run("develop.beginInteraction", json!({"label": "Edit Mask"}));
+            let _ = app.run("develop.beginInteraction", json!({"label": crate::region::SHARP_DRAG}));
             // (read after it begins: an old mask is on the photo from then on, in its coordinates)
             if let Some(original_shape) = current_shape(app, mask, comp)
                 .or_else(|| d.masks.iter().find(|m| m.id == mask).and_then(|m| m.components.get(comp)).map(|c| c.shape.clone()))
@@ -1597,7 +1618,7 @@ fn mask_keys(app: &mut LightcraftApp, ui: &mut egui::Ui, map: &CanvasMap, d: &De
         if app.session.active_mask != Some(mid) {
             let _ = app.run("mask.select", json!({"id": mid}));
         }
-        let _ = app.run("develop.beginInteraction", json!({"label": "Edit Mask"}));
+        let _ = app.run("develop.beginInteraction", json!({"label": crate::region::SHARP_DRAG}));
         // (read after it begins: an old mask is on the photo from then on, in its coordinates)
         let (shape, now) = match (current_shape(app, mid, ci), current_on_photo(app, mid)) {
             (Some(s), Some(on)) => (s, map.for_mask(on)),
@@ -1865,6 +1886,39 @@ mod region_drag_tests {
         assert_eq!(hot, [Some(0), Some(1)]);
     }
 
+    /// A small box inside a bigger one keeps its controls while the pointer crosses the gap between it and its ×.
+    #[test]
+    fn a_small_face_box_keeps_its_controls_on_the_way_to_its_remove_button() {
+        let clip = Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 400.0));
+        let norm = lightcraft_geom::Rect { x0: 0.0, y0: 0.0, x1: 0.1, y1: 0.1 };
+        for size in [40.0_f32, 48.0, 56.0, 64.0] {
+            for step in [2.0_f32, 5.0] {
+                for small_first in [false, true] {
+                    let big = (norm, Rect::from_min_max(pos2(20.0, 20.0), pos2(380.0, 380.0)));
+                    let small = (norm, Rect::from_min_size(pos2(100.0, 100.0), vec2(size, size)));
+                    let (boxes, small_i) = if small_first { ([small, big], 0) } else { ([big, small], 1) };
+                    let x = remove_button(small.1, clip).center();
+                    let ctx = egui::Context::default();
+                    let mut at = small.1.center();
+                    let mut last = None;
+                    loop {
+                        let pointer = at;
+                        let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(clip), ..Default::default() }, |ui| {
+                            last = hot_box(ui, &boxes, None, Some(pointer), clip);
+                        });
+                        output.textures_delta.clear();
+                        assert_eq!(last, Some(small_i), "size {size}, step {step}, pointer {pointer:?}");
+                        if at.distance(x) < 0.5 {
+                            break;
+                        }
+                        let d = x - at;
+                        at += if d.length() <= step { d } else { d.normalized() * step };
+                    }
+                }
+            }
+        }
+    }
+
     /// The "Add name" invitation of a nameless face under the pointer sits against it, however many nameless faces
     /// are beside it.
     #[test]
@@ -1999,6 +2053,77 @@ mod region_drag_tests {
         let shown = labels_of(&[a, b], Some(pointer));
         assert_eq!(shown[0], label_a, "A's invitation is where it was");
         assert!(!shown[0].intersects(shown[1]), "{shown:?}");
+    }
+
+    /// The names of faces outside the view stay outside it, and take no room from the names in view, also when their
+    /// boxes overlap each other.
+    #[test]
+    fn names_of_faces_outside_the_view_are_not_pulled_into_it() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        crate::theme::apply(&ctx);
+        let canvas = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0));
+        let labels_of = |screen: &[Rect]| -> Vec<Rect> {
+            let boxes: Vec<(lightcraft_geom::Rect, Rect)> = screen
+                .iter()
+                .map(|s| {
+                    let n = |v: f32| f64::from(v) / 400.0;
+                    (lightcraft_geom::Rect { x0: n(s.left()), y0: n(s.top()), x1: n(s.right()), y1: n(s.bottom()) }, *s)
+                })
+                .collect();
+            let mut photo = lightcraft_catalog::Photo::new(
+                lightcraft_catalog::PhotoId(1),
+                lightcraft_catalog::Source::Demo { scene: 0 },
+                "a.jpg",
+                "JPEG",
+                100,
+                100,
+                "2026-10-01T00:00:00",
+            );
+            photo.meta.regions = boxes
+                .iter()
+                .map(|(rect, _)| lightcraft_meta::Region {
+                    rect: *rect,
+                    kind: lightcraft_meta::RegionKind::Face,
+                    name: Some("Jane Doe".into()),
+                    description: None,
+                })
+                .collect();
+            let mut rects = Vec::new();
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(canvas), ..Default::default() }, |ui| {
+                let regions = RegionContext {
+                    photo: &photo,
+                    orient: lightcraft_geom::Orientation::Normal,
+                    hints: None,
+                    people: &[],
+                    setup: crate::panels::faces::Setup::Running,
+                    movable: true,
+                };
+                let labels = layout_labels(&ui.painter_at(canvas), &regions, &boxes, (false, None), canvas, (vec2(14.0, 7.0), 5.0));
+                rects = labels.iter().map(|l| l.as_ref().map_or(Rect::NOTHING, |l| l.rect)).collect();
+            });
+            output.textures_delta.clear();
+            rects
+        };
+        let seen = Rect::from_min_max(pos2(150.0, 300.0), pos2(190.0, 340.0));
+        let alone = labels_of(&[seen])[0];
+        let off = [
+            // two overlapping boxes straight below the view
+            Rect::from_min_max(pos2(150.0, 500.0), pos2(210.0, 560.0)),
+            Rect::from_min_max(pos2(170.0, 510.0), pos2(230.0, 570.0)),
+            // a row of them above and to the left, and another below and to the right
+            Rect::from_min_max(pos2(-300.0, -200.0), pos2(-250.0, -150.0)),
+            Rect::from_min_max(pos2(-280.0, -190.0), pos2(-230.0, -140.0)),
+            Rect::from_min_max(pos2(600.0, 500.0), pos2(650.0, 550.0)),
+            Rect::from_min_max(pos2(620.0, 510.0), pos2(670.0, 560.0)),
+        ];
+        let mut screen = off.to_vec();
+        screen.push(seen);
+        let labels = labels_of(&screen);
+        for (label, b) in labels.iter().zip(&screen).take(off.len()) {
+            assert!(!label.intersects(canvas), "the name of the face at {b:?} is out of view, at {label:?}");
+        }
+        assert_eq!(labels[off.len()], alone, "the names out of view take no room from the one in view");
     }
 
     /// A drag left over from another photo doesn't move a box of the one shown now, whether or not that photo has a

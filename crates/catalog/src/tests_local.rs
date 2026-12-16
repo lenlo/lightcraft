@@ -186,7 +186,8 @@ fn moving_a_file_neither_touches_a_record_nor_hides_an_edit() {
         if i == 3 {
             file_name = "renamed.JPG".into();
         }
-        let op = if i == 1 { Op::Relink { id: *id, file_name, source, format: None } } else { Op::SetFile { id: *id, file_name, source } };
+        let op =
+            if i == 1 { Op::Relink { id: *id, file_name, source, format: None, kind: None } } else { Op::SetFile { id: *id, file_name, source } };
         undo.push(c.apply(op).unwrap());
     }
     assert_eq!(c.forgettable_local(&ids), ids[..2], "the rated and the renamed one are kept");
