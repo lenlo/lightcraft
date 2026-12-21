@@ -239,7 +239,7 @@ fn convert(s: &mut Session, p: &Value) -> Result<Value> {
             ]));
             continue;
         }
-        let packet = crate::sidecar::sidecar_packet(&ph, &s.catalog);
+        let packet = s.sidecar_packet_of(&ph);
         // A record of any photo in the library, a deleted one too (restoring it must not leave two photos on one
         // file), or a deleted record of only having browsed it in Local (restoring that one would do the same),
         // other than this photo and its virtual copies, that is on the DNG.
@@ -471,7 +471,9 @@ fn is_edit_copy_name(original_name: &str, dir: &str, copy: &str) -> bool {
 
 /// Stack an edit copy on top of its original, expanded so both show.
 fn stack_on_top(s: &mut Session, copy: u64, original: u64) {
-    let _ = s.execute("stack.group", &json!({"ids": [copy, original], "top": copy, "collapsed": false}));
+    if let Err(e) = s.execute("stack.group", &json!({"ids": [copy, original], "top": copy, "collapsed": false})) {
+        log::warn!("the edit copy was added but not stacked with its original: {e}");
+    }
 }
 
 /// The op that records `file_size` as `ph`'s file's length, everything else about its content kept, or `None` when it
@@ -695,7 +697,7 @@ pub(crate) fn reload_ops(
 ) {
     let Some(ph) = cat.photo(id) else { return };
     let mut lookup_changed = false;
-    let mut stamped = Vec::new();
+    let mut clear_misses = Vec::new();
     // Only current same-file family members share a probe.
     for c in targets.into_iter().filter_map(|id| cat.photo(id)).filter(|c| shares_reload_source(c, ph)) {
         let metadata = if metadata_target(c.id) {
@@ -716,9 +718,7 @@ pub(crate) fn reload_ops(
         let wb = reload_wb_op(c, info, camera, true);
         let lens = lens_ops(c.id, c, info);
         lookup_changed |= file_changed(c, info) || !lens.is_empty() || lookup_meta_changed(c, &metadata);
-        if !c.lens_checked.is_empty() {
-            stamped.push(c.id);
-        }
+        clear_misses.extend(clear_lens_miss(c));
         let before = ops.len();
         ops.extend(content_op(c.id, c, info).into_iter().chain(metadata).chain(lens).chain(wb));
         if ops.len() != before {
@@ -728,7 +728,7 @@ pub(crate) fn reload_ops(
     // A changed lookup input makes every remembered miss for this read's file stale.
     // Clearing the stamp alone does not count as reloading a photo.
     if lookup_changed {
-        ops.extend(stamped.into_iter().map(|id| Op::SetLensChecked { id, checked: String::new() }));
+        ops.extend(clear_misses);
     }
 }
 
@@ -767,14 +767,15 @@ pub(crate) fn file_changed(ph: &lightcraft_catalog::Photo, info: &crate::media::
 
 /// The ops that drop the remembered lens miss ([`lightcraft_catalog::Photo::lens_checked`]) of each photo of `ids`
 /// and of the photos that refer to the same file ([`file_family`]), for a step that points them at a file not
-/// confirmed to have the same content. Each photo once; photos without a stamp get none.
+/// confirmed to have the same content. Each photo once; pending database replacements stay queued.
 pub(crate) fn clear_lens_stamps(cat: &lightcraft_catalog::Catalog, ids: impl IntoIterator<Item = lightcraft_catalog::PhotoId>) -> Vec<Op> {
     let mut seen = std::collections::HashSet::new();
-    ids.into_iter()
-        .flat_map(|id| file_family(cat, id))
-        .filter(|m| cat.photo(*m).is_some_and(|p| !p.lens_checked.is_empty()) && seen.insert(*m))
-        .map(|id| Op::SetLensChecked { id, checked: String::new() })
-        .collect()
+    ids.into_iter().flat_map(|id| file_family(cat, id)).filter(|m| seen.insert(*m)).filter_map(|id| clear_lens_miss(cat.photo(id)?)).collect()
+}
+
+fn clear_lens_miss(p: &lightcraft_catalog::Photo) -> Option<Op> {
+    let checked = super::lens_refresh::without_lens_miss(&p.lens_checked)?;
+    Some(Op::SetLensChecked { id: p.id, checked })
 }
 
 /// Copies share probe results only while both the family and the actual file agree.
@@ -854,15 +855,18 @@ pub fn edit_specs() -> Vec<CommandSpec> {
             has_selection,
             duplicate
         ),
-        cmd!(
-            "photo.reload",
-            "Reload from Disk",
-            ["Photo"],
-            None,
-            "{ids?} — re-read photos whose files changed on disk (e.g. saved by an external editor), or raws shown from their embedded preview that can be decoded now; camera fields the catalog lacks are filled in, and so is the lens data the file carries (an untouched photo then gets its lens correction turned on as import would; an edited one keeps its settings); in the app the files are read in the background (activity row `reload`, cancellable), and the reply is {background: true, count} unless `wait: true`; a session without file access rejects file targets → {reloaded, failed?: [{id, path, error}]}",
-            has_selection,
-            reload
-        ),
+        CommandSpec {
+            explicit_targets: true,
+            ..cmd!(
+                "photo.reload",
+                "Reload from Disk",
+                ["Photo"],
+                None,
+                "{ids?} — re-read photos whose files changed on disk (e.g. saved by an external editor), or raws shown from their embedded preview that can be decoded now; camera fields the catalog lacks are filled in, and so is the lens data the file carries (an untouched photo then gets its lens correction turned on as import would; an edited one keeps its settings); in the app the files are read in the background (activity row `reload`, cancellable), and the reply is {background: true, count} unless `wait: true`; a session without file access rejects file targets → {reloaded, failed?: [{id, path, error}]}",
+                has_selection,
+                reload
+            )
+        },
         cmd!(
             "photo.editExternal",
             "Edit Copy for External Editor",
@@ -1282,7 +1286,7 @@ mod tests {
     fn corpus_reload_corrects_an_rw2_catalogued_without_lens_data() {
         let root = std::env::var_os("LIGHTCRAFT_CORPUS")
             .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus"));
+            .unwrap_or_else(|| lightcraft_testkit::manifest_dir(env!("CARGO_MANIFEST_DIR")).join("../../corpus"));
         let f = root.join("raw/rw2-panasonic-gx80.rw2");
         if !f.exists() {
             lightcraft_testkit::skip!(Corpus, "{} absent", f.display());

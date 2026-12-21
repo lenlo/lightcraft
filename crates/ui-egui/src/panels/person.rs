@@ -21,6 +21,7 @@ use super::detail::host;
 use crate::LightcraftApp;
 use crate::theme::Tokens;
 use crate::widgets::register_response;
+use craft::theme::TypeRole;
 
 const PAD: f32 = 20.0;
 const SECTION_H: f32 = 56.0;
@@ -144,7 +145,7 @@ pub(crate) fn back_from_photos(app: &mut LightcraftApp) -> bool {
     app.session.keep_active_in_view();
     app.ui.view = crate::state::ViewMode::People;
     app.ui.person_page = Some(p.name);
-    app.ui.person_everywhere = everywhere.then(|| crate::people_scope(&app.session));
+    app.ui.person_everywhere = everywhere.then(|| crate::caches::people_place(&app.session));
     true
 }
 
@@ -176,16 +177,16 @@ impl OpenedFrom {
     pub(crate) fn put_back(self, app: &mut LightcraftApp) {
         put_back(&mut app.session, self.place, self.filter);
         app.session.keep_active_in_view();
-        app.ui.person_everywhere = self.everywhere.then(|| crate::people_scope(&app.session));
+        app.ui.person_everywhere = self.everywhere.then(|| crate::caches::people_place(&app.session));
     }
 }
 
-/// What the page's faces are from: the photos the view shows ([`crate::people_scope`]), or `None`, the whole library.
+/// What the page's faces are from: the photos the view shows ([`crate::caches::people_place`]), or `None`, the whole library.
 fn scope(app: &LightcraftApp) -> Option<String> {
     if !narrowed(app) {
         return None;
     }
-    let scope = crate::people_scope(&app.session);
+    let scope = crate::caches::people_place(&app.session);
     (app.ui.person_everywhere.as_ref() != Some(&scope)).then_some(scope)
 }
 
@@ -193,7 +194,8 @@ fn scope(app: &LightcraftApp) -> Option<String> {
 /// as it learns more faces.
 fn page_for(app: &mut LightcraftApp, name: &str, now: f64) -> Arc<PersonPage> {
     let (rev, indexed) = (app.session.catalog.revision, app.session.face_index_generation());
-    let scope = scope(app);
+    // (with an "in the last…" rule, the minute counts too)
+    let scope = scope(app).map(|_| app.caches.people_scope(&app.session));
     if let Some((n, r, i, at, page)) = &app.caches.person_page
         && n == name
         && app.caches.person_page_scope == scope
@@ -593,7 +595,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
     let t = Tokens::get(ui.ctx());
     let now = ui.input(|i| i.time);
     // All Photos was chosen for another folder: this one starts on its own faces, and so does that one when shown again
-    if app.ui.person_everywhere.is_some() && app.ui.person_everywhere != Some(crate::people_scope(&app.session)) {
+    if app.ui.person_everywhere.is_some() && app.ui.person_everywhere != Some(crate::caches::people_place(&app.session)) {
         app.ui.person_everywhere = None;
     }
     let page = page_for(app, name, now);
@@ -617,7 +619,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
                 let _ = app.run("view.people", json!({}));
             }
         }
-        ui.label(RichText::new(&shown_name).font(t.semibold(15.0)).color(t.text));
+        ui.label(RichText::new(&shown_name).font(Tokens::role(ui, TypeRole::Heading)).color(t.text));
         ui.add_space(6.0);
         let count = if page.total == 1 { "1 face".to_string() } else { format!("{} faces", page.total) };
         let narrowed_view = narrowed(app);
@@ -626,7 +628,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
         if narrowed_view {
             let everywhere = scope(app).is_none();
             let here = if app.session.people_follow_source() {
-                super::people::fit(ui.painter(), &crate::i18n::source_title(&app.session), t.font(13.0), 200.0)
+                super::people::fit(ui.painter(), &crate::i18n::source_title(&app.session), Tokens::role(ui, TypeRole::Body), 200.0)
             } else {
                 crate::i18n::tr("Filtered photos").to_string()
             };
@@ -766,7 +768,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
         }
         // the "More" section
         let heading = pos2(area.left() + PAD, area.top() + more_top + 14.0);
-        let title = ui.painter().text(heading, Align2::LEFT_CENTER, "More", t.semibold(15.0), t.text);
+        let title = ui.painter().text(heading, Align2::LEFT_CENTER, "More", Tokens::role(ui, TypeRole::Heading), t.text);
         let sub = match &note {
             Some(n) => n.clone(),
             None => crate::i18n::tr_format!(
@@ -774,12 +776,18 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
                 name = shown_name
             ),
         };
-        ui.painter().text(pos2(area.left() + PAD, area.top() + more_top + 36.0), Align2::LEFT_CENTER, sub, t.font(12.0), t.text_dim);
+        ui.painter().text(
+            pos2(area.left() + PAD, area.top() + more_top + 36.0),
+            Align2::LEFT_CENTER,
+            sub,
+            Tokens::role(ui, TypeRole::Body),
+            t.text_dim,
+        );
         if !recognising {
             // beside the heading, above the line of text (which can be long)
             let r = Rect::from_min_size(pos2(title.right() + 14.0, heading.y - 12.0), vec2(120.0, 24.0));
             let label = if step == super::faces::Setup::TurnOn { "Turn on" } else { "Open Settings" };
-            let b = Button::new(label).id_salt("faces:setup").show_at(ui, r);
+            let b = Button::new(label).id_salt("faces:setup").variant(Variant::GHOST).show_at(ui, r);
             if host::live(ui) {
                 register_response("faces:setup", r, &b.response);
                 if b.clicked() {
