@@ -2715,10 +2715,41 @@ fn file_find_missing_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Re
         None => ask_folder(app, id, p, "folder", title)?,
     };
     let Some(folder) = folder else { return Ok(Value::Null) };
-    // the search (checking every photo's file, walking the folder) runs on a worker thread;
-    // the relinking happens back here, as one undo step
-    const LABEL: &str = "Find Missing Photos";
-    if app.tasks.is_running(LABEL) {
+    spawn_folder_search(app, folder, within, only, None)?;
+    if !wait {
+        return Ok(json!({"background": true}));
+    }
+    let ctx = app.tasks.repaint.clone().unwrap_or_default();
+    if !crate::tasks::wait_for(app, &ctx, FIND_IN_FOLDER, timeout) {
+        return Err("Find Missing Photos: search timed out (search continues in the background)".into());
+    }
+    app.ui.last_find_missing_result.take().unwrap_or_else(|| Err("Find Missing Photos: worker terminated unexpectedly".into()))
+}
+
+/// Find Missing Photos Here of a folder's menu: `file.findMissing {folder}`,
+/// with `gone` as the message when the folder is not on disk.
+pub(crate) fn find_missing_here(app: &mut LightcraftApp, folder: &str, gone: &str) -> Result<(), String> {
+    spawn_folder_search(app, folder.to_string(), None, None, Some(gone.to_string()))
+}
+
+/// The task label of the search in a folder.
+const FIND_IN_FOLDER: &str = "Find Missing Photos";
+
+/// Start the search of `folder` for the missing photos (with `within`, only
+/// those whose files were in that folder; with `only`, only these photos).
+/// All of it that touches the disk (checking the folder and every photo's
+/// file, walking the folder) runs on a worker thread, since a network share
+/// may take long to answer or never do; the relinking happens back on the UI
+/// thread, as one undo step. `gone` replaces the error for a folder that is
+/// not on disk.
+fn spawn_folder_search(
+    app: &mut LightcraftApp,
+    folder: String,
+    within: Option<String>,
+    only: Option<std::collections::HashSet<lightcraft_catalog::PhotoId>>,
+    gone: Option<String>,
+) -> Result<(), String> {
+    if app.tasks.is_running(FIND_IN_FOLDER) {
         return Err("Find Missing Photos is already searching".into());
     }
     let mut candidates = lightcraft_engine::cmd::missing::find_candidates(&app.session);
@@ -2732,6 +2763,11 @@ fn file_find_missing_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Re
         if let Some(d) = test_delay {
             std::thread::sleep(d);
         }
+        if let Some(gone) = gone
+            && !std::path::Path::new(&folder).is_dir()
+        {
+            return Err(gone);
+        }
         let mut plan = lightcraft_engine::cmd::missing::plan_find_missing(&candidates, &folder)?;
         if let Some(only) = &only {
             let before = plan.found.len();
@@ -2743,15 +2779,7 @@ fn file_find_missing_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Re
     };
     app.ui.last_find_missing = None;
     app.ui.last_find_missing_result = None;
-    crate::tasks::spawn(app, LABEL, Some("findMissing"), work, find_missing_done)?;
-    if !wait {
-        return Ok(json!({"background": true}));
-    }
-    let ctx = app.tasks.repaint.clone().unwrap_or_default();
-    if !crate::tasks::wait_for(app, &ctx, LABEL, timeout) {
-        return Err("Find Missing Photos: search timed out (search continues in the background)".into());
-    }
-    app.ui.last_find_missing_result.take().unwrap_or_else(|| Err("Find Missing Photos: worker terminated unexpectedly".into()))
+    crate::tasks::spawn(app, FIND_IN_FOLDER, Some("findMissing"), work, find_missing_done)
 }
 
 /// The `photo.tagFromTracklog` command.
