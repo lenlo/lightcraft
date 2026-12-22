@@ -1648,8 +1648,8 @@ fn ui_commands_7(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Val
                     }
                     app.ui.filter_bar = true;
                     app.ui.timeline = Some(by.or(app.ui.timeline).unwrap_or(GroupBy::Auto));
-                    if !matches!(app.ui.view, ViewMode::PhotoGrid | ViewMode::SquareGrid) {
-                        app.ui.view = ViewMode::PhotoGrid;
+                    if !app.ui.view.is_grid() {
+                        app.ui.view = app.ui.grid();
                     }
                 } else {
                     app.ui.timeline = None;
@@ -3185,10 +3185,18 @@ struct ImportNews {
 /// Merge the preset half's profile rows (`later`) into those of the import so far (`rows`): one row per profile id. A
 /// profile already said is said again only when the later file changed it (`updated`): that version is the one said
 /// (its camera, its colour table), as imported when the import so far imported it new. An unchanged duplicate (a zip
-/// handed to both halves) is said once.
+/// handed to both halves) is said once. Each id's row is found through a map, not a search of the rows per later row,
+/// so a pack of many thousand profiles merges without a pause (#6074).
 fn merge_profile_rows(rows: &mut Vec<Value>, later: &[Value]) {
+    // each id's first row, as a search from the front would find it
+    let mut index: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for (i, x) in rows.iter().enumerate() {
+        if let Some(id) = x["id"].as_str() {
+            index.entry(id.to_string()).or_insert(i);
+        }
+    }
     for r in later {
-        let at = r["id"].as_str().and_then(|id| rows.iter().position(|x| x["id"].as_str() == Some(id)));
+        let at = r["id"].as_str().and_then(|id| index.get(id).copied());
         match at.and_then(|i| rows.get_mut(i)) {
             Some(slot) if r["updated"] == true => {
                 let mut merged = r.clone();
@@ -3201,7 +3209,13 @@ fn merge_profile_rows(rows: &mut Vec<Value>, later: &[Value]) {
                 *slot = merged;
             }
             Some(_) => {}
-            None => rows.push(r.clone()),
+            None => {
+                // (a later row with the same id finds this one, as it did when the rows were searched)
+                if let Some(id) = r["id"].as_str() {
+                    index.entry(id.to_string()).or_insert(rows.len());
+                }
+                rows.push(r.clone());
+            }
         }
     }
 }
@@ -3477,15 +3491,17 @@ fn file_import_presets_command(app: &mut LightcraftApp, ctx: &egui::Context, id:
     })
 }
 
-/// The `file.importProfiles` command: `.cube` LUTs and `.dcp` camera profiles, alone or in folders (a zip is read for its `.cube` LUTs). A file of
-/// another kind (a preset) is not imported: it is reported as skipped, with the way to import it.
+/// The `file.importProfiles` command: `.cube` LUTs, `.dcp` camera profiles and `.xmp` look profiles, alone or in folders (a zip is read for its
+/// `.cube` LUTs and look profiles). An `.xmp` goes to `profile.import`, which imports a look profile and reports an XMP preset with the way to
+/// import it. A file of another kind (a preset) is not imported: it is reported as skipped, with the way to import it.
 fn file_import_profiles_command(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Value) -> Result<Value, String> {
     let request = PickRequest::files(Some(crate::i18n::tr("Import Profiles").into()), crate::i18n::tr("Profiles"), crate::pick::PROFILE_EXTENSIONS);
     let paths = match paths_or_pick(app, id, p, request, |s| s.pick_preset_files.as_mut().map(|f| f())) {
         Ok(paths) => paths,
         Err(answer) => return answer,
     };
-    let (profile_paths, others): (Vec<&String>, Vec<&String>) = paths.iter().partition(|p| crate::pick::is_profile_path(p));
+    let (profile_paths, others): (Vec<&String>, Vec<&String>) =
+        paths.iter().partition(|p| crate::pick::is_profile_path(p) || crate::pick::is_xmp_path(p));
     let mut news = ImportNews::default();
     for other in &others {
         let name = std::path::Path::new(other.as_str()).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| other.to_string());
@@ -3498,6 +3514,8 @@ fn file_import_profiles_command(app: &mut LightcraftApp, ctx: &egui::Context, id
         news.problems.push(format!("{name}: {why}"));
     }
     let profiles = if profile_paths.is_empty() { Value::Null } else { import_luts(app, &profile_paths, &mut news) };
+    // (no preset half here to say them after)
+    say_profiles(&mut news);
     // a zip or folder is taken as it comes: one without a single profile in it is most likely presets
     let found_nothing = profiles["imported"].as_array().is_some_and(Vec::is_empty) && profiles["failed"].as_array().is_none_or(Vec::is_empty);
     if found_nothing {

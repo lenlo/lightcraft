@@ -445,12 +445,12 @@ fn hot_box(
     // the box that had the controls last frame keeps them while the pointer is on its controls, but only the same box
     // of the same photo: a list changed since, or another photo, may have another box at that index
     let shown: Option<HotBox> = ui.data(|d| d.get_temp(key));
-    let shown = shown.filter(|&(p, i, norm)| p == photo && i < boxes.len() && boxes[i].0 == norm).map(|(_, i, _)| i);
+    let shown = shown.filter(|&(p, i, norm)| p == photo && i < boxes.len() && boxes[i].0 == norm && seen(i)).map(|(_, i, _)| i);
     let pressed = ui.input(|i| i.pointer.any_down());
     let hot = dragged.or_else(|| shown.filter(|_| pressed)).or_else(|| {
         let h = pointer?;
         shown
-            .filter(|&i| seen(i) && on_controls(i, h))
+            .filter(|&i| on_controls(i, h))
             .or_else(|| smallest(&|i| on_square(i, h)))
             .or_else(|| smallest(&|i| boxes[i].1.contains(h)))
             .or_else(|| smallest(&|i| near(i, h)))
@@ -2241,6 +2241,53 @@ mod region_drag_tests {
         assert_eq!(hot, [Some(0), Some(1)]);
     }
 
+    /// A box wholly out of view gets no controls, even with the pointer where its × would be pulled into view; a box
+    /// partly in view keeps them there.
+    #[test]
+    fn a_face_box_out_of_view_has_no_controls() {
+        let clip = Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 400.0));
+        let norm = lightcraft_geom::Rect { x0: 0.0, y0: 0.0, x1: 0.1, y1: 0.1 };
+        for (b, in_view) in [
+            (Rect::from_min_max(pos2(450.0, 100.0), pos2(520.0, 170.0)), false),
+            (Rect::from_min_max(pos2(100.0, -200.0), pos2(170.0, -130.0)), false),
+            (Rect::from_min_max(pos2(380.0, 100.0), pos2(450.0, 170.0)), true),
+        ] {
+            let x = remove_button(b, clip).center();
+            let ctx = egui::Context::default();
+            let mut hot = None;
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(clip), ..Default::default() }, |ui| {
+                hot = hot_box(ui, 1, &[(norm, b)], None, Some(x), clip);
+            });
+            output.textures_delta.clear();
+            assert_eq!(hot.is_some(), in_view, "{b:?}, pointer on its × at {x:?}");
+        }
+    }
+
+    /// The box that had the controls keeps them while the pointer goes onto its handle inside a smaller box, but not
+    /// once another photo, or another box at its index, is shown.
+    #[test]
+    fn a_face_box_keeps_its_controls_only_while_it_is_the_same_box() {
+        let clip = Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 400.0));
+        let big = Rect::from_min_max(pos2(80.0, 80.0), pos2(240.0, 240.0));
+        // Inside the big box's top-middle handle hit area, just beyond its drawn square.
+        let handle = pos2(165.0, 80.0);
+        let small = Rect::from_min_max(pos2(145.0, 70.0), pos2(175.0, 90.0));
+        let at = |x0: f64| lightcraft_geom::Rect { x0, y0: 0.0, x1: x0 + 0.1, y1: 0.1 };
+        let first = [(at(0.2), big), (at(0.4), small)];
+        for (photo, moved, keeps) in [(1, false, true), (2, false, false), (1, true, false)] {
+            let next = if moved { [(at(0.3), big), (at(0.4), small)] } else { first };
+            let ctx = egui::Context::default();
+            let mut hot = Vec::new();
+            for (photo, boxes, pointer) in [(1, first, pos2(100.0, 200.0)), (photo, next, handle)] {
+                let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(clip), ..Default::default() }, |ui| {
+                    hot.push(hot_box(ui, photo, &boxes, None, Some(pointer), clip));
+                });
+                output.textures_delta.clear();
+            }
+            assert_eq!(hot, [Some(0), Some(if keeps { 0 } else { 1 })], "photo {photo}, moved {moved}");
+        }
+    }
+
     /// A small box inside a big one: coming from the big box, the pointer reaches the outer half of the small box's
     /// corner handle, where the square is drawn, and the small box has the controls there.
     #[test]
@@ -2281,54 +2328,6 @@ mod region_drag_tests {
         });
         output.textures_delta.clear();
         assert_eq!(hot, [Some(1), Some(0), Some(1)]);
-    }
-
-    /// A box wholly out of view gets no controls, even with the pointer where its × would be pulled into view; a box
-    /// partly in view keeps them there.
-    #[test]
-    fn a_face_box_out_of_view_has_no_controls() {
-        let clip = Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 400.0));
-        let norm = lightcraft_geom::Rect { x0: 0.0, y0: 0.0, x1: 0.1, y1: 0.1 };
-        for (b, in_view) in [
-            (Rect::from_min_max(pos2(450.0, 100.0), pos2(520.0, 170.0)), false),
-            (Rect::from_min_max(pos2(100.0, -200.0), pos2(170.0, -130.0)), false),
-            (Rect::from_min_max(pos2(380.0, 100.0), pos2(450.0, 170.0)), true),
-        ] {
-            let x = remove_button(b, clip).center();
-            let ctx = egui::Context::default();
-            let mut hot = None;
-            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(clip), ..Default::default() }, |ui| {
-                hot = hot_box(ui, 1, &[(norm, b)], None, Some(x), clip);
-            });
-            output.textures_delta.clear();
-            assert_eq!(hot.is_some(), in_view, "{b:?}, pointer on its × at {x:?}");
-        }
-    }
-
-    /// The box that had the controls keeps them while the pointer goes onto its handle inside a smaller box, but not
-    /// once another photo, or another box at its index, is shown.
-    #[test]
-    fn a_face_box_keeps_its_controls_only_while_it_is_the_same_box() {
-        let clip = Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 400.0));
-        let big = Rect::from_min_max(pos2(80.0, 80.0), pos2(240.0, 240.0));
-        // (around the big box's top-middle handle)
-        // (the pointer goes on that handle beside its drawn square, which would
-        // give the big box the controls whichever box had them)
-        let small = Rect::from_min_max(pos2(150.0, 70.0), pos2(170.0, 90.0));
-        let at = |x0: f64| lightcraft_geom::Rect { x0, y0: 0.0, x1: x0 + 0.1, y1: 0.1 };
-        let first = [(at(0.2), big), (at(0.4), small)];
-        for (photo, moved, keeps) in [(1, false, true), (2, false, false), (1, true, false)] {
-            let next = if moved { [(at(0.3), big), (at(0.4), small)] } else { first };
-            let ctx = egui::Context::default();
-            let mut hot = Vec::new();
-            for (photo, boxes, pointer) in [(1, first, pos2(100.0, 200.0)), (photo, next, pos2(165.0, 85.0))] {
-                let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(clip), ..Default::default() }, |ui| {
-                    hot.push(hot_box(ui, photo, &boxes, None, Some(pointer), clip));
-                });
-                output.textures_delta.clear();
-            }
-            assert_eq!(hot, [Some(0), Some(if keeps { 0 } else { 1 })], "photo {photo}, moved {moved}");
-        }
     }
 
     /// A small box inside a bigger one keeps its controls while the pointer crosses the gap between it and its ×.
