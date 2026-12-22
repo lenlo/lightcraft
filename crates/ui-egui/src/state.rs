@@ -624,9 +624,10 @@ pub struct UiState {
     #[serde(skip)]
     pub cull_stack: bool,
     /// Faces hidden from a person's "More" suggestions, for this session: (the person, lower-cased as people are grouped,
-    /// photo, region index). Hidden from that person only: a face that is not Jane may still be John.
+    /// photo), and the box of each. Not the region's index, which another face gets when a region before it is removed.
+    /// Hidden from that person only: a face that is not Jane may still be John.
     #[serde(skip)]
-    pub dismissed_faces: std::collections::HashSet<(String, u64, usize)>,
+    pub dismissed_faces: std::collections::HashMap<(String, u64), Vec<lightcraft_geom::Rect>>,
     /// The unnamed faces selected in the People view (photo, region), the name being typed for them, the face last
     /// clicked (Shift-click selects a range from it) and whether the name box should take the keyboard.
     #[serde(skip)]

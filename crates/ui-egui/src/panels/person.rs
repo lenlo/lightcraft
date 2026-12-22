@@ -316,27 +316,34 @@ pub(crate) fn handle_bulk_key(app: &mut LightcraftApp, ctx: &egui::Context) -> b
     let target = page
         .more
         .iter()
-        .filter(|f| !hidden(app, &name, f))
+        .filter(|f| !hidden(&app.ui, &name, f))
         .find(|f| {
             let widget = format!("more-face:{}:{}", f.photo, f.index);
             app.widgets.iter().any(|(id, rect)| id == &widget && pointer.is_some_and(|p| rect.contains(p)))
         })
         .or_else(|| {
-            page.more.iter().filter(|f| !hidden(app, &name, f)).find(|f| {
+            page.more.iter().filter(|f| !hidden(&app.ui, &name, f)).find(|f| {
                 // the tile or any of its badges
                 ctx.memory(|m| ["more-face", "more-face-above"].iter().any(|salt| m.has_focus(egui::Id::unique((*salt, f.photo, f.index)))))
             })
         });
     let Some(target) = target else { return false };
-    let more: Vec<&Face> = page.more.iter().filter(|f| !hidden(app, &name, f)).collect();
+    let more: Vec<&Face> = page.more.iter().filter(|f| !hidden(&app.ui, &name, f)).collect();
     select_above(app, &name, &more, target.score);
     true
 }
 
 /// Whether `f` is hidden from `person`'s suggestions (for this session). People are grouped ignoring capitalization, and so
 /// is this.
-fn hidden(app: &LightcraftApp, person: &str, f: &Face) -> bool {
-    app.ui.dismissed_faces.contains(&(person.trim().to_lowercase(), f.photo, f.index))
+fn hidden(ui: &crate::state::UiState, person: &str, f: &Face) -> bool {
+    ui.dismissed_faces.get(&(person.trim().to_lowercase(), f.photo)).is_some_and(|boxes| boxes.contains(&f.rect))
+}
+
+/// Hide `f` from `person`'s suggestions for this session.
+fn hide_face(ui: &mut crate::state::UiState, person: &str, f: &Face) {
+    if !hidden(ui, person, f) {
+        ui.dismissed_faces.entry((person.trim().to_lowercase(), f.photo)).or_default().push(f.rect);
+    }
 }
 
 /// A click on confirmed face number `i` of `confirmed`: select it or not, or with Shift every one from the last one
@@ -485,8 +492,9 @@ fn confirmed_bar(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str, confirm
             app.toast(ui.ctx(), error);
             return true;
         }
-        let person = name.trim().to_lowercase();
-        app.ui.dismissed_faces.extend(selected.iter().map(|(photo, index)| (person.clone(), *photo, *index)));
+        for f in confirmed.iter().filter(|f| selected.contains(&(f.photo, f.index))) {
+            hide_face(&mut app.ui, name, f);
+        }
     } else if !clear {
         return true;
     }
@@ -582,8 +590,9 @@ fn selection_bar(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str, more: &
             return;
         }
     } else if hide {
-        let person = name.trim().to_lowercase();
-        app.ui.dismissed_faces.extend(selected.iter().map(|(photo, index)| (person.clone(), *photo, *index)));
+        for f in more.iter().filter(|f| selected.contains(&(f.photo, f.index))) {
+            hide_face(&mut app.ui, name, f);
+        }
     } else if !clear {
         return;
     }
@@ -680,7 +689,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
         app.ui.person_jump_more = false;
         return;
     }
-    let more: Vec<&Face> = page.more.iter().filter(|f| !hidden(app, name, f)).collect();
+    let more: Vec<&Face> = page.more.iter().filter(|f| !hidden(&app.ui, name, f)).collect();
     // a selection belongs to one page, and only to faces still suggested (or confirmed) on it
     if app.ui.more_selected.0 != name {
         app.ui.more_selected = (name.to_string(), Default::default());
@@ -1035,6 +1044,22 @@ mod tests {
         assert_eq!(ui.more_selected.1, kept, "the face whose box moved is another face, and not selected");
         assert_eq!(ui.more_anchor, None, "nor where a Shift-click range starts");
         assert_eq!(ui.more_before_click.as_ref().map(|b| (&b.1, b.2)), Some((&kept, None)), "nor brought back by a double click");
+    }
+
+    /// Removing a region gives the ones after it the number before theirs: what was hidden is the face, not the number.
+    #[test]
+    fn hide_stays_with_its_face_when_a_region_before_it_is_removed() {
+        let at = |index, x0| Face { photo: 1, index, rect: lightcraft_geom::Rect { x0, y0: 0.2, x1: x0 + 0.2, y1: 0.5 }, score: 0.9 };
+        let (first, second) = (at(0, 0.1), at(1, 0.6));
+        let second_moved_up = at(0, 0.6);
+        let mut ui = crate::state::UiState::default();
+        hide_face(&mut ui, "Jane Doe", &first);
+        assert!(hidden(&ui, "jane doe", &first) && !hidden(&ui, "Jane Doe", &second));
+        assert!(!hidden(&ui, "John Roe", &first), "hidden from Jane only");
+        assert!(!hidden(&ui, "Jane Doe", &second_moved_up), "the hidden face is gone, and the one with its number now shows");
+        hide_face(&mut ui, "Jane Doe", &second);
+        assert!(hidden(&ui, "Jane Doe", &second_moved_up), "a hidden face stays hidden under its new number");
+        assert!(!hidden(&ui, "Jane Doe", &Face { photo: 2, ..first }), "and only in its photo");
     }
 
     #[test]
