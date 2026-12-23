@@ -423,7 +423,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Move to Folder",
             [],
             None,
-            "{folder, ids?, addToLibrary?: bool} — move the photos' files (default: the selection) with their XMP sidecars into `folder` on disk and relink them; virtual copies follow their master; across volumes the file is copied, verified and only then removed; never overwrites (a name taken in `folder`, also by a photo whose file is missing from it, refuses the whole move); missing/offline photos are refused; Local photos move too, and join the library in the same step when `folder` is listed in library.folders or library photos move along (`addToLibrary` true or false decides it instead), else stay Local; one undo step (undo moves them back) → {moved, folder, added: Local photos added, local: photos that stay Local}",
+            "{folder, ids?, addToLibrary?: bool} — move the photos' files (default: the selection) with their XMP sidecars into `folder` on disk and relink them; virtual copies follow their master; across volumes the file is copied, verified and only then removed; never overwrites (a name taken in `folder`, also by a photo whose file is missing from it, refuses the whole move; but the file of a Local photo with nothing changed goes back to the library photo that is missing it there, and the Local record is removed); missing/offline photos are refused; Local photos move too, and join the library in the same step when `folder` is listed in library.folders or library photos move along (`addToLibrary` true or false decides it instead), else stay Local; one undo step (undo moves them back) → {moved, folder, added: Local photos added, local: photos that stay Local}",
             always,
             move_to_folder
         ),
@@ -552,6 +552,8 @@ enum Clash {
     Shared,
     /// A photo whose file is missing from the folder has it: that photo would show the file moved there.
     Missing,
+    /// So does one that is this very photo, but the Local record holds something of the person's.
+    Held,
     /// A file in the folder has it.
     InFolder,
 }
@@ -597,10 +599,16 @@ impl Clashes {
             room -= names.len();
             names
         };
-        let (taken, missing, shared) = (first(Clash::InFolder), first(Clash::Missing), first(Clash::Shared));
+        let (taken, held, missing, shared) = (first(Clash::InFolder), first(Clash::Held), first(Clash::Missing), first(Clash::Shared));
         let mut why = Vec::new();
         if !taken.is_empty() {
             why.push(format!("{} already in {folder}", taken.join(", ")));
+        }
+        if !held.is_empty() {
+            why.push(format!(
+                "{} was rated, edited or put in an album in Local, and the library's own photo of it is missing from {folder}",
+                held.join(", ")
+            ));
         }
         if !missing.is_empty() {
             why.push(format!("{} belongs to a photo whose file is missing from {folder}", missing.join(", ")));
@@ -608,7 +616,7 @@ impl Clashes {
         if !shared.is_empty() {
             why.push(format!("{} would be moved there by more than one photo", shared.join(", ")));
         }
-        match self.len() - taken.len() - missing.len() - shared.len() {
+        match self.len() - taken.len() - held.len() - missing.len() - shared.len() {
             0 => {}
             1 => why.push("1 more name clashes".into()),
             more => why.push(format!("{more} more names clash")),
@@ -623,13 +631,72 @@ fn local_among(s: &Session, ids: &[PhotoId]) -> Vec<PhotoId> {
     ids.iter().copied().filter(|id| s.catalog.photo(*id).is_some_and(|ph| ph.local) && seen.insert(*id)).collect()
 }
 
+/// A Local photo whose file goes back to the place of a library photo that is missing it ([`homecoming`]).
+struct Home {
+    /// The library's photo, and its virtual copies.
+    originals: Vec<PhotoId>,
+    /// The Local record is only one of having looked, so it can give way to them.
+    gives_way: bool,
+}
+
+/// The photos of `local` that a move to `dir` would put in the place of a library photo with the same content. By
+/// what the catalog knows of them: no file is read.
+fn homecoming(s: &Session, local: &[PhotoId], dir: &Path) -> HashMap<PhotoId, Home> {
+    fn path_of(ph: &lightcraft_catalog::Photo) -> Option<&str> {
+        match &ph.source {
+            Source::File { path } => Some(path),
+            Source::Demo { .. } => None,
+        }
+    }
+    let content = |ph: &lightcraft_catalog::Photo| ph.content_hash.as_deref().map(|h| crate::sync::base_hash(h).to_string());
+    let folded = |path: &str| lightcraft_catalog::query::folder_key(path).to_lowercase();
+    // where each would go → the photo, that place as spelled, and its content
+    let mut places: HashMap<String, (PhotoId, String, String)> = HashMap::new();
+    for ph in local.iter().filter_map(|id| s.catalog.photo(*id)) {
+        let to = path_of(ph).and_then(|path| Path::new(path).file_name()).map(|name| dir.join(name).to_string_lossy().to_string());
+        if let (Some(to), Some(content)) = (to, content(ph)) {
+            places.entry(folded(&to)).or_insert((ph.id, to, content));
+        }
+    }
+    // who has those places; `None` once one of them is anything but this very photo in the library
+    let mut there: HashMap<PhotoId, Option<Vec<PhotoId>>> = HashMap::new();
+    for ph in s.catalog.photos() {
+        let Some(path) = path_of(ph) else { continue };
+        let Some((id, to, wanted)) = places.get(&folded(path)) else { continue };
+        let same = *id != ph.id && ph.in_library() && path == to && content(ph).as_ref() == Some(wanted);
+        let at = there.entry(*id).or_insert_with(|| Some(Vec::new()));
+        match at {
+            Some(ids) if same => ids.push(ph.id),
+            _ => *at = None,
+        }
+    }
+    let mut homes = HashMap::new();
+    for (id, originals) in there {
+        let (Some(originals), Some(from)) = (originals, s.catalog.photo(id).and_then(|ph| path_of(ph))) else { continue };
+        let looked = s.catalog.local_records_of(&HashSet::from([from.to_string()]));
+        let alone = !s.catalog.photos().any(|ph| ph.id != id && path_of(ph) == Some(from));
+        homes.insert(id, Home { originals, gives_way: alone && looked.untouched == [id] });
+    }
+    homes
+}
+
+/// Whether the file at `path` still has the content on record for photo `id`.
+fn content_is_as_recorded(s: &Session, id: PhotoId, path: &str) -> bool {
+    let Some(recorded) = s.catalog.photo(id).and_then(|ph| ph.content_hash.as_deref()) else { return false };
+    let read = crate::import::probe_paths(s, &[path.to_string()]).pop();
+    read.and_then(std::result::Result::ok)
+        .and_then(|info| info.content_hash)
+        .is_some_and(|h| crate::sync::base_hash(&h) == crate::sync::base_hash(recorded))
+}
+
 impl Session {
     /// The Local photos among `ids` that join the library when `photo.moveToFolder` moves them to `folder`
     /// without being told: all of them when Folders lists `folder` after the move, else none. It does when the
     /// folder, or one inside it, holds library photos, or when one moves along: also a library photo not among
-    /// `ids` that shares its file with one that is (a virtual copy).
+    /// `ids` that shares its file with one that is (a virtual copy). One that gives way to the library's own photo
+    /// there ([`homecoming`]) doesn't join.
     pub fn local_joining(&self, ids: &[PhotoId], folder: &str) -> Vec<PhotoId> {
-        let local = local_among(self, ids);
+        let mut local = local_among(self, ids);
         if local.is_empty() {
             return local;
         }
@@ -642,7 +709,12 @@ impl Session {
         let moving: HashSet<&str> = ids.iter().filter_map(|id| self.catalog.photo(*id).and_then(|ph| path_of(ph))).collect();
         let along = self.catalog.photos().any(|ph| ph.in_library() && path_of(ph).is_some_and(|path| moving.contains(path)));
         let listed = Filter { library_folder: Some(folder.to_string()), ..Default::default() };
-        if along || !self.catalog.query(&listed, &Sort::default()).is_empty() { local } else { Vec::new() }
+        if !along && self.catalog.query(&listed, &Sort::default()).is_empty() {
+            return Vec::new();
+        }
+        let homes = homecoming(self, &local, Path::new(folder));
+        local.retain(|id| !homes.get(id).is_some_and(|home| home.gives_way));
+        local
     }
 }
 
@@ -651,7 +723,9 @@ impl Session {
 /// other; they join the library in the same step when Folders lists `folder` once the move is done
 /// (it shows library photos only, so they would seem to vanish there), unless `addToLibrary` says
 /// otherwise. Never overwrites: a name already taken in `folder`, by a file or by
-/// a photo whose file is missing from it, refuses the whole move.
+/// a photo whose file is missing from it, refuses the whole move. Except when a Local photo is that very
+/// photo and only a record of having looked: then its file goes back to the library's photo, and the
+/// record gives way, in the same undo step.
 fn move_to_folder(s: &mut Session, p: &Value) -> Result<Value> {
     const C: &str = "photo.moveToFolder";
     let folder = folder_param(p, "folder").ok_or_else(|| bad(C, "missing folder"))?;
@@ -669,8 +743,10 @@ fn move_to_folder(s: &mut Session, p: &Value) -> Result<Value> {
         Some(false) => Vec::new(),
         None => s.local_joining(&ids, folder),
     };
-    let (added, stay) = (joining.len(), local.len() - joining.len());
-    let join: Vec<Op> = joining.into_iter().map(|id| Op::SetLocal { id, local: false }).collect();
+    let homes = homecoming(s, &local, dir);
+    let joining: Vec<PhotoId> = joining.into_iter().filter(|id| !homes.get(id).is_some_and(|home| home.gives_way)).collect();
+    let added = joining.len();
+    let mut also: Vec<Op> = joining.into_iter().map(|id| Op::SetLocal { id, local: false }).collect();
     let mut plans: Vec<crate::rename::RenamePlan> = Vec::new();
     let mut taken: HashSet<String> = HashSet::new();
     let mut moving: HashSet<&str> = HashSet::new();
@@ -708,35 +784,57 @@ fn move_to_folder(s: &mut Session, p: &Value) -> Result<Value> {
         let name = ph.file_name.clone();
         plans.push(crate::rename::RenamePlan { id: id.0, from: name.clone(), to: name, from_path: Some(path.clone()), to_path: Some(to_s) });
     }
+    // (one whose file is there, while `to` is not, is in another folder: letter case can tell two apart)
     let claimed: HashSet<String> = s
         .catalog
         .photos()
         .filter_map(|ph| match &ph.source {
-            Source::File { path } => Some(path_key(path)),
+            Source::File { path } => Some((path_key(path), path)),
             Source::Demo { .. } => None,
         })
-        .filter(|path| taken.contains(path))
+        .filter(|(key, path)| taken.contains(key) && !Path::new(path).exists())
+        .map(|(key, _)| key)
         .collect();
+    let (mut returned, mut found): (Vec<PhotoId>, Vec<PhotoId>) = Default::default();
     for plan in &plans {
-        if plan.to_path.as_ref().is_some_and(|to| claimed.contains(&path_key(to))) {
-            clashes.add(&plan.to, Clash::Missing);
+        if !plan.to_path.as_ref().is_some_and(|to| claimed.contains(&path_key(to))) {
+            continue;
+        }
+        let id = PhotoId(plan.id);
+        let same = |_: &&Home| plan.from_path.as_ref().is_some_and(|from| content_is_as_recorded(s, id, from));
+        match homes.get(&id).filter(same) {
+            Some(home) if home.gives_way => {
+                returned.push(id);
+                found.extend(&home.originals);
+            }
+            Some(_) => clashes.add(&plan.to, Clash::Held),
+            None => clashes.add(&plan.to, Clash::Missing),
         }
     }
     if clashes.len() > 0 {
         let s_ = if clashes.photos == 1 { "" } else { "s" };
         return Err(bad(C, format!("{}: nothing was moved. Rename the photo{s_} first or choose another folder", clashes.reason(folder))));
     }
+    let stay = local.len() - added - returned.len();
     let n = plans.len();
     if n == 0 {
-        if !join.is_empty() {
-            s.commit("Add to My Photos", Op::Batch { ops: join })?;
+        if !also.is_empty() {
+            s.commit("Add to My Photos", Op::Batch { ops: also })?;
         }
         return Ok(json!({"moved": 0, "folder": folder, "added": added, "local": stay}));
     }
     let plural = |k: usize| if k == 1 { "" } else { "s" };
     let _task = s.activity.start("move", &format!("Moving {n} photo{}", plural(n)), crate::activity::Cancel::No);
     let name = dir.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_else(|| folder.to_string());
-    s.apply_file_plans_and(&crate::rename::RealFs, &plans, join, &|k| format!("Move {k} Photo{} to “{name}”", plural(k)))?;
+    also.extend(returned.iter().map(|id| Op::RemovePhoto { id: *id }));
+    let shown = if returned.is_empty() { None } else { Some(s.visible_cloned()) };
+    s.apply_file_plans_and(&crate::rename::RealFs, &plans, also, &|k| format!("Move {k} Photo{} to “{name}”", plural(k)))?;
+    for id in found {
+        s.media.forget(id);
+    }
+    if let Some(shown) = shown {
+        super::library::select_after_deletion(s, &shown);
+    }
     Ok(json!({"moved": n, "folder": folder, "added": added, "local": stay}))
 }
 

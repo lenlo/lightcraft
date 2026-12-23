@@ -450,6 +450,77 @@ fn a_local_photo_moves_stays_local_and_is_still_forgotten() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A library photo whose file another app moved to a folder that was then browsed, rated `rating` stars there. Returns
+/// the session, the library's photo, the Local one, and the two folders.
+fn moved_out(root: &Path, rating: u8) -> (Session, u64, u64, PathBuf, PathBuf) {
+    let (home, away) = (root.join("home"), root.join("away"));
+    png(&home.join("a.png"), 1);
+    std::fs::create_dir_all(&away).unwrap();
+    let mut s = open(&root.join("lib"), &Arc::new(Mutex::new("2026-10-01T10:00:00".to_string())));
+    s.execute("library.import", &json!({"paths": [home.to_string_lossy()], "mode": "add"})).unwrap();
+    let original = s.catalog.photos().next().unwrap().id.0;
+    s.execute("photo.rate", &json!({"ids": [original], "rating": 4})).unwrap();
+    std::fs::write(home.join("a.xmp"), "left behind").unwrap();
+    std::fs::rename(home.join("a.png"), away.join("a.png")).unwrap();
+    s.execute("library.browse", &json!({"path": away.to_string_lossy()})).unwrap();
+    let local = s.catalog.photos().find(|p| p.local).unwrap().id.0;
+    if rating > 0 {
+        s.execute("photo.rate", &json!({"ids": [local], "rating": rating})).unwrap();
+    }
+    (s, original, local, home, away)
+}
+
+/// A photo another app moved away and LightCraft moves back is the library's photo again, not a second one.
+#[test]
+fn a_local_photo_moved_back_to_its_missing_original_gives_way_to_it() {
+    let root = temp_dir("move-home");
+    let (mut s, original, local, home, away) = moved_out(&root, 0);
+    let ids = |s: &Session| {
+        let mut v: Vec<u64> = s.catalog.photos().map(|p| p.id.0).collect();
+        v.sort_unstable();
+        v
+    };
+    let before = s.catalog.to_snapshot();
+    let to = home.to_string_lossy().to_string();
+    assert!(s.local_joining(&[lightcraft_catalog::PhotoId(local)], &to).is_empty(), "the question doesn't count it as added");
+    let r = s.execute("photo.moveToFolder", &json!({"ids": [local], "folder": to})).unwrap();
+    assert_eq!((r["moved"].as_u64(), r["added"].as_u64(), r["local"].as_u64()), (Some(1), Some(0), Some(0)), "{r}");
+    assert_eq!(ids(&s), [original]);
+    assert_eq!(s.catalog.photo(lightcraft_catalog::PhotoId(original)).unwrap().rating, 4);
+    assert!(home.join("a.png").is_file() && !away.join("a.png").exists());
+    assert!(s.selection.ids.iter().all(|id| id.0 != local), "the record that went isn't selected");
+    assert!(crate::cmd::missing::missing(&s).is_empty());
+
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(s.catalog.to_snapshot(), before, "both records are back");
+    assert!(away.join("a.png").is_file() && !home.join("a.png").exists());
+    s.execute("edit.redo", &json!({})).unwrap();
+    assert_eq!(ids(&s), [original]);
+    assert!(home.join("a.png").is_file());
+    assert_eq!(std::fs::read_to_string(home.join("a.xmp")).unwrap(), "left behind", "the original's sidecar is not replaced");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Nothing of the person's is dropped, and no other photo takes the missing one's place: not one whose file was
+/// replaced since it was browsed either.
+#[test]
+fn a_local_photo_that_cannot_give_way_to_a_missing_original_is_refused() {
+    for (case, rating, replaced, why) in [("rated", 2, false, "was rated, edited"), ("replaced", 0, true, "belongs to a photo whose file is missing")]
+    {
+        let root = temp_dir(&format!("move-home-{case}"));
+        let (mut s, _, local, home, away) = moved_out(&root, rating);
+        if replaced {
+            png(&away.join("a.png"), 2);
+        }
+        let before = s.catalog.to_snapshot();
+        let e = s.execute("photo.moveToFolder", &json!({"ids": [local], "folder": home.to_string_lossy()})).unwrap_err().to_string();
+        assert!(e.contains(why) && e.contains("nothing was moved"), "{case}: {e}");
+        assert_eq!(s.catalog.to_snapshot(), before, "{case}");
+        assert!(away.join("a.png").is_file() && !home.join("a.png").exists(), "{case}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
 /// `addToLibrary` adds the Local photos with the move, as one undo step; those already in the folder join too.
 #[test]
 fn a_move_can_add_local_photos_to_the_library_in_one_step() {

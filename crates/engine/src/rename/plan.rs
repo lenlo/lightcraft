@@ -502,9 +502,14 @@ impl Session {
         let mut pending = vec![op];
         let mut order = Vec::new();
         let mut targets = HashMap::new();
+        // a photo the step brings back first (the undo of a move after which its record went) is where it says
+        let mut added = HashMap::new();
         while let Some(op) = pending.pop() {
             match op {
                 Op::Batch { ops } => pending.extend(ops.iter().rev()),
+                Op::AddPhoto { photo } => {
+                    added.insert(photo.id, &photo.source);
+                }
                 Op::SetFile { id, source, .. } if targets.insert(*id, source).is_none() => {
                     order.push(*id);
                 }
@@ -517,7 +522,8 @@ impl Session {
             .into_iter()
             .filter_map(|id| {
                 let Source::File { path: to } = targets.get(&id).copied()? else { return None };
-                let Source::File { path: from } = &self.catalog.photo(id)?.source else { return None };
+                let now = self.catalog.photo(id).map(|p| &p.source).or_else(|| added.get(&id).copied())?;
+                let Source::File { path: from } = now else { return None };
                 (Path::new(from) != Path::new(to) && seen.insert(from)).then(|| (from.clone(), to.clone()))
             })
             .collect()
