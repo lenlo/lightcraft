@@ -442,9 +442,6 @@
   Folders under **Local** now take dropped photos too, as those under Folders did.
 - Local photos moved into a folder listed under Folders are added to My Photos, so they show there. One Undo takes both
   back. In any other folder they stay Local.
-- When another app moved a library photo's file and you move it back from Local, the photo finds its file again, with its
-  rating and edits, instead of being listed twice. If you rated or edited it in Local meanwhile, or another photo would
-  take a missing photo's name, the move is refused and says why.
 - Moving a Local photo or its folder no longer counts as a change to the photo, so records of photos you only looked at
   are still forgotten once their folder hasn't been browsed for a while (Settings ▸ Performance ▸ Local folders).
 

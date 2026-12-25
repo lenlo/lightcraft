@@ -367,7 +367,7 @@ fn same_for_sync(a: &Arc<Photo>, b: &Arc<Photo>) -> bool {
 }
 
 /// The content a hash stands for: a Duplicate's own hash is the original's plus `:dup<id>`.
-pub(crate) fn base_hash(h: &str) -> &str {
+fn base_hash(h: &str) -> &str {
     h.split(':').next().unwrap_or(h)
 }
 
