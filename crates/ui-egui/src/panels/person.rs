@@ -24,6 +24,9 @@ use crate::widgets::register_response;
 use craft::theme::TypeRole;
 
 const PAD: f32 = 20.0;
+/// How many look-alikes More asks for: the most `faces.person` gives. The engine scores every unnamed face whatever the
+/// number, so a long list costs little more than a short one, and "all above" reaches further down.
+const MORE: usize = 1000;
 const SECTION_H: f32 = 56.0;
 
 /// One face: which photo, which of its regions, the box to show it by, and (for the "More" faces) how alike.
@@ -214,7 +217,10 @@ fn page_for(app: &mut LightcraftApp, name: &str, now: f64) -> Arc<PersonPage> {
     let retained = previous.map(|(_, _, i, _, page)| (*i, page.clone()));
     let v = app
         .session
-        .execute("faces.person", &json!({"name": name, "scope": scope.as_ref().map(|_| "view"), "budgetMs": 4, "moreOnly": retained.is_some()}))
+        .execute(
+            "faces.person",
+            &json!({"name": name, "scope": scope.as_ref().map(|_| "view"), "more": MORE, "budgetMs": 4, "moreOnly": retained.is_some()}),
+        )
         .unwrap_or(Value::Null);
     let mut page = parse(&v);
     let confirmed_indexed = if let Some((i, previous)) = retained {
@@ -510,7 +516,7 @@ pub(crate) fn check_rect(r: Rect) -> Rect {
 
 /// The backing of a check (✓ or ✓✓) on a face: blue when it is selected or in use (`on`), dark otherwise.
 pub(crate) fn check_backing(t: &Tokens, on: bool) -> Color32 {
-    if on { t.face_check_on } else { t.face_check_off }
+    if on { t.photo_accent_fill } else { t.shade(220) }
 }
 
 /// The selection's check at the top left of a face tile `r`, styled as ✓✓: blue on a selected face, or under the
@@ -518,8 +524,8 @@ pub(crate) fn check_backing(t: &Tokens, on: bool) -> Color32 {
 pub(crate) fn selection_check(p: &egui::Painter, t: &Tokens, r: Rect, on: bool) {
     let c = check_rect(r).center();
     p.circle_filled(c, 10.0, check_backing(t, on));
-    p.line_segment([pos2(c.x - 4.5, c.y), pos2(c.x - 1.0, c.y + 3.5)], Stroke::new(2.0, t.face_check_mark));
-    p.line_segment([pos2(c.x - 1.0, c.y + 3.5), pos2(c.x + 5.0, c.y - 4.0)], Stroke::new(2.0, t.face_check_mark));
+    p.line_segment([pos2(c.x - 4.5, c.y), pos2(c.x - 1.0, c.y + 3.5)], Stroke::new(2.0, t.photo_mark));
+    p.line_segment([pos2(c.x - 1.0, c.y + 3.5), pos2(c.x + 5.0, c.y - 4.0)], Stroke::new(2.0, t.photo_mark));
 }
 
 /// Whether the pointer is on the selection's check of a face tile `r` that is hovered (`resp`).
@@ -967,11 +973,11 @@ fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, spec: &TileSpec) -> Hit {
         p.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
     if selected {
-        p.rect_filled(r, 3.0, t.face_selected_tint);
-        p.rect_stroke(r, 3.0, Stroke::new(2.0, t.face_selected_edge), StrokeKind::Inside);
+        p.rect_filled(r, 3.0, t.photo_accent_fill.gamma_multiply_u8(55));
+        p.rect_stroke(r, 3.0, Stroke::new(2.0, t.photo_accent), StrokeKind::Inside);
         selection_check(p, &t, r, true);
     } else if hovered || focused {
-        p.rect_stroke(r, 3.0, Stroke::new(1.5, Color32::WHITE), StrokeKind::Outside);
+        p.rect_stroke(r, 3.0, Stroke::new(1.5, t.photo_mark), StrokeKind::Outside);
         // what a click does: the selection's check, dark, and blue while the pointer is on it, as ✓✓ (not while ✓✓ is
         // in use: that one selects more); a click on a confirmed face selects nothing
         if more && !aiming {
@@ -984,7 +990,7 @@ fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, spec: &TileSpec) -> Hit {
         let backing = check_backing(&t, aiming || preview);
         p.circle_filled(above_rect.center(), above_rect.width() / 2.0, backing);
         let ac = above_rect.center();
-        let stroke = Stroke::new(1.8, t.face_check_mark);
+        let stroke = Stroke::new(1.8, t.photo_mark);
         for dx in [-2.5, 2.0] {
             let tick = [pos2(ac.x + dx - 4.0, ac.y), pos2(ac.x + dx - 1.2, ac.y + 3.0), pos2(ac.x + dx + 4.0, ac.y - 3.0)];
             p.line_segment([tick[0], tick[1]], stroke);

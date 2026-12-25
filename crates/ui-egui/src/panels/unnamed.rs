@@ -29,6 +29,9 @@ pub struct UnnamedFace {
     pub suggestion: Option<String>,
 }
 
+/// How many unnamed faces the view lists: the most `faces.unnamed` gives. Only the rows on screen are drawn.
+const LISTED: usize = 3000;
+
 /// What `faces.unnamed` said.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Unnamed {
@@ -157,7 +160,7 @@ pub fn faces(app: &mut LightcraftApp, now: f64) -> Arc<Unnamed> {
     {
         return list.clone();
     }
-    let v = app.session.execute("faces.unnamed", &json!({"scope": "view", "wait": false})).unwrap_or(Value::Null);
+    let v = app.session.execute("faces.unnamed", &json!({"scope": "view", "wait": false, "limit": LISTED})).unwrap_or(Value::Null);
     let list = Arc::new(parse(&v));
     // only while an order is on its way is there one to be shown at once
     asked.after_edit = asked.shown_at_once(app.caches.unnamed.as_ref().map(|(then, _)| then), list.ordering);
@@ -275,7 +278,8 @@ pub fn naming_bar(app: &mut LightcraftApp, ui: &mut egui::Ui, any: bool) {
     let typed = app.ui.unnamed_name.trim().to_lowercase();
     if !typed.is_empty() {
         let people = app.caches.person_names(&app.session.catalog);
-        let matching: Vec<&String> = people.iter().filter(|p| p.to_lowercase().starts_with(&typed) && p.to_lowercase() != typed).take(6).collect();
+        let matching: Vec<&String> =
+            super::people::names_matching(&people, &typed).into_iter().filter(|p| p.to_lowercase() != typed).take(6).collect();
         if !matching.is_empty() {
             ui.horizontal(|ui| {
                 ui.add_space(super::people::PAD - 4.0);
@@ -407,24 +411,18 @@ pub fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed, i: usize
         p.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
     if selected {
-        p.rect_filled(r, 3.0, t.face_selected_tint);
-        p.rect_stroke(r, 3.0, Stroke::new(2.0, t.face_selected_edge), StrokeKind::Inside);
+        p.rect_filled(r, 3.0, t.photo_accent_fill.gamma_multiply_u8(55));
+        p.rect_stroke(r, 3.0, Stroke::new(2.0, t.photo_accent), StrokeKind::Inside);
         super::person::selection_check(p, &t, r, true);
     } else if hovered || host.has_focus() {
-        p.rect_stroke(r, 3.0, Stroke::new(1.0, Color32::WHITE), StrokeKind::Inside);
+        p.rect_stroke(r, 3.0, Stroke::new(1.0, t.photo_mark), StrokeKind::Inside);
         // what a click does: the selection's check, dark, and blue while the pointer is on it, as on a person's page
         super::person::selection_check(p, &t, r, super::person::pointing_at_check(ui, &host, r));
     }
     if let Some(name) = &f.suggestion {
-        p.rect_filled(strip, 0.0, Color32::from_black_alpha(165));
+        p.rect_filled(strip, 0.0, t.shade(165));
         let label = super::people::fit(p, name, Tokens::role(ui, TypeRole::Caption), r.width() - 18.0);
-        p.text(
-            pos2(r.left() + 5.0, strip.center().y),
-            Align2::LEFT_CENTER,
-            format!("{label}?"),
-            Tokens::role(ui, TypeRole::Caption),
-            Color32::from_gray(225),
-        );
+        p.text(pos2(r.left() + 5.0, strip.center().y), Align2::LEFT_CENTER, format!("{label}?"), Tokens::role(ui, TypeRole::Caption), t.photo_text);
     }
     under.extend(ui.ctx(), after.take_after(ui.ctx()));
     if let (Some(a), Some(who)) = (&accept, &f.suggestion)
