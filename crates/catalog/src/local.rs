@@ -26,7 +26,13 @@
 //! user-editable field is still empty / default: no rating, flag or label; develop settings equal
 //! to the import defaults (Remove Hot Pixels on or off, #4255) with no history, versions or edit
 //! time; no title, caption, alt text, description, keywords, creator, copyright, rights, location
-//! or GPS; no culling scores; no lens profile chosen by hand. When in doubt a record is kept.
+//! or GPS; no culling scores; no face regions; no lens profile chosen by hand. A corrected capture
+//! time doesn't show on them. When in doubt a record is kept.
+//!
+//! **One record per file.** A Local record also goes, whatever its age, when a library photo has
+//! its file: when one is relinked onto it ([`Catalog::local_records_of`]), and for records already
+//! doubled ([`Catalog::doubled_local`], only those with a fingerprint). One that holds something
+//! stays there too.
 //!
 //! Browsing the folder again catalogues its files afresh (new records, new fingerprints).
 

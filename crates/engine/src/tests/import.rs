@@ -9446,3 +9446,37 @@ fn convert_to_dng_replaces_source_facts_without_reusing_old_sensor_proxies() {
         assert_eq!(std::fs::read(&raw).unwrap(), input);
     }
 }
+
+/// Relinking a photo to a file whose Local record is selected, with an edit just begun on it: the record goes,
+/// the edit under way ends and the selection moves to a photo that is there.
+#[test]
+fn relinking_onto_the_selected_local_photo_moves_the_selection() {
+    let dir = temp_dir("relink-selected");
+    std::fs::create_dir_all(dir.join("old")).unwrap();
+    std::fs::create_dir_all(dir.join("new")).unwrap();
+    write_png(&dir.join("old/a.png"), 1);
+    std::fs::copy(dir.join("old/a.png"), dir.join("new/a.png")).unwrap();
+    write_png(&dir.join("new/b.png"), 2);
+    let new = dir.join("new").to_string_lossy().to_string();
+    for command in ["photo.relink", "library.findMissing"] {
+        let mut s = Session::new().with_fs();
+        std::fs::create_dir_all(dir.join("old")).unwrap();
+        std::fs::copy(dir.join("new/a.png"), dir.join("old/a.png")).unwrap();
+        s.execute("library.import", &json!({"paths": [dir.join("old").to_string_lossy()]})).unwrap();
+        let photo = s.catalog.photos().find(|p| p.in_library()).unwrap().id;
+        s.execute("library.browse", &json!({"path": new})).unwrap();
+        let local = s.catalog.photos().find(|p| p.local && p.file_name == "a.png").unwrap().id;
+        s.selection = crate::Selection::single(local);
+        s.begin_interaction("Exposure").unwrap();
+        std::fs::remove_dir_all(dir.join("old")).unwrap();
+        let p = match command {
+            "photo.relink" => json!({"id": photo.0, "path": dir.join("new/a.png").to_string_lossy()}),
+            _ => json!({"folder": new}),
+        };
+        s.execute(command, &p).unwrap();
+        assert!(s.catalog.photo(local).is_none(), "{command}: the Local record gave way");
+        assert!(s.interaction.is_none(), "{command}: no edit is left open on it");
+        assert!(!s.selection.ids.contains(&local) && s.active().is_some(), "{command}: {:?}", s.selection);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

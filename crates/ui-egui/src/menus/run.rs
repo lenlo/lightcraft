@@ -2999,6 +2999,12 @@ fn find_missing_done(app: &mut LightcraftApp, ctx: &egui::Context, plan: Result<
             if v["incomplete"] == true {
                 message = format!("{message}. {}", crate::i18n::tr("Part of the folder couldn't be searched."));
             }
+            let held = v["heldLocal"].as_u64().unwrap_or(0);
+            if held > 0 {
+                let why =
+                    crate::i18n::tr_format!("Not relinked, because the file was rated, edited or put in an album in Local: {held}", held = held);
+                message = format!("{message}. {why}");
+            }
             app.toast(ctx, message);
             app.ui.last_find_missing = Some(v.clone());
             app.ui.last_find_missing_result = Some(Ok(v));
