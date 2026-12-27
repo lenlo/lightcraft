@@ -1462,8 +1462,6 @@ fn find_missing_keeps_legacy_lists_and_rejects_damaged_worker_stamps() {
             "found": [{"id": hit.id.0, "from": hit.from, "to": hit.to, "by": "name", "verified": false}],
             "missing": 0,
             "ambiguous": [],
-            "replacedLocal": 0,
-            "heldLocal": 0,
         })
     );
     let _ = std::fs::remove_dir_all(dir);
