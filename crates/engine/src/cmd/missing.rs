@@ -293,6 +293,13 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
     } else {
         local.untouched.into_iter().filter(|other| *other != id).collect()
     };
+    // (an edit under way ends first: its photo may be the record that goes)
+    let shown = if local.is_empty() {
+        Vec::new()
+    } else {
+        s.end_interaction()?;
+        s.visible_cloned()
+    };
     // the file may differ from the one imported (another export, a raw that decodes now or not):
     // its size, dimensions and preview-only state follow it, and so does its film recipe
     let mut ops = vec![relink_op(id, &abs)];
@@ -412,6 +419,9 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
     }
     committed?;
     s.media.forget(id);
+    if !local.is_empty() {
+        crate::cmd::library::select_after_deletion(s, &shown);
+    }
     let mut result = json!({"id": id.0, "path": abs});
     if !held.is_empty() {
         let mut warnings: Vec<_> = held.into_values().collect();
@@ -1286,6 +1296,10 @@ fn commit_find(s: &mut Session, plan: FindPlan, verify_recipes: bool, c: &str) -
     missing = missing.saturating_sub(planned - ambiguous.len());
     let replaced = if found.is_empty() { Vec::new() } else { local.untouched };
     if !found.is_empty() {
+        if !replaced.is_empty() {
+            // an edit under way ends first: its photo may be one of the records that go
+            s.end_interaction()?;
+        }
         let shown = s.visible_cloned();
         let mut ops: Vec<Op> = Vec::new();
         for f in &found {
