@@ -503,6 +503,10 @@ impl Invitation {
     }
 }
 
+/// Above this many visible face/region boxes, each label goes by its own box without regard to the others, so
+/// opening a photo with tens of thousands of faces stays linear per frame (#7460).
+const MAX_COLLISION_CHECKED_LABELS: usize = 256;
+
 /// Each box's label: its name, a guess or (on hover) the invitation to name it. The names are arranged together
 /// ([`face_labels`]), so they don't move with the pointer; an invitation goes where it is clear of them.
 fn layout_labels(
@@ -514,7 +518,9 @@ fn layout_labels(
     (pad, caret): (egui::Vec2, f32),
 ) -> Vec<Option<Label>> {
     // the labels are clear of every box's × (so a click on a label or its ✓ never reaches another box's ×)
-    let mut placed: Vec<Rect> = boxes.iter().filter(|(_, b)| b.intersects(clip)).map(|(_, b)| remove_button(*b, clip).expand(2.0)).collect();
+    let crowd = boxes.iter().filter(|(_, b)| b.intersects(clip)).count() > MAX_COLLISION_CHECKED_LABELS;
+    let mut placed: Vec<Rect> =
+        if crowd { Vec::new() } else { boxes.iter().filter(|(_, b)| b.intersects(clip)).map(|(_, b)| remove_button(*b, clip).expand(2.0)).collect() };
     let t = Tokens::get(p.ctx());
     let mut labels: Vec<Option<Label>> = regions
         .photo
@@ -556,7 +562,7 @@ fn layout_labels(
             Some(Label { text, galley, color, fill_alpha, invitation, rect: Rect::NOTHING, side: None, confirm, shown: !invitation })
         })
         .collect();
-    arrange_names(p.ctx(), boxes, &mut labels, &mut placed, clip, (pad, caret));
+    arrange_names(p.ctx(), boxes, &mut labels, &mut placed, clip, (pad, caret), crowd);
     // An invitation shows only on hover, so a hidden one takes no room: each is clear of the names, and of the
     // invitations that show with it. One that shows stays where it is while the pointer is on its box or on the label,
     // so the label can be reached. A hidden one comes up only for a pointer on its box (a label that isn't there can't
@@ -571,7 +577,9 @@ fn layout_labels(
             && !placed.iter().any(|o| o.intersects(i.label))
         {
             (l.rect, l.side, l.shown) = (i.label, i.side, true);
-            placed.push(i.label);
+            if !crowd {
+                placed.push(i.label);
+            }
             showing.push(i);
         }
     }
@@ -581,7 +589,9 @@ fn layout_labels(
             Spot { rect: l.rect, side: l.side } = place_label(face, l.galley.size() + pad * 2.0, clip, &placed, caret);
             if face.intersects(clip) && pointed.is_none_or(|i| i == index) && pointer.is_some_and(|h| face.expand(3.0).contains(h)) {
                 l.shown = true;
-                placed.push(l.rect);
+                if !crowd {
+                    placed.push(l.rect);
+                }
                 showing.push(Invitation { photo, index, face, label: l.rect, side: l.side });
             }
         }
@@ -591,7 +601,7 @@ fn layout_labels(
 }
 
 /// Puts the names (the labels that aren't invitations) where [`face_labels`] arranges them, clear of `placed`, and adds
-/// them to it.
+/// them to it. In a `crowd` each goes by its own face instead, over the others where it must.
 fn arrange_names(
     ctx: &egui::Context,
     boxes: &[(lightcraft_geom::Rect, Rect)],
@@ -599,6 +609,7 @@ fn arrange_names(
     placed: &mut Vec<Rect>,
     clip: Rect,
     (pad, caret): (egui::Vec2, f32),
+    crowd: bool,
 ) {
     let faces: Vec<Rect> = boxes.iter().map(|(_, b)| *b).collect();
     let size = |l: &Label| l.galley.size() + pad * 2.0 + vec2(if l.confirm.is_some() { CONFIRM_WIDTH } else { 0.0 }, 0.0);
@@ -607,11 +618,19 @@ fn arrange_names(
     // the names of faces outside the view stay outside it, and take no room from those in view
     let (shown, away): (Vec<(usize, egui::Vec2)>, Vec<(usize, egui::Vec2)>) =
         names.into_iter().partition(|(index, _)| faces[*index].intersects(clip));
-    let spots = face_labels::arranged(ctx, &faces, &shown, clip, placed, caret);
-    for ((index, _), spot) in shown.iter().zip(spots) {
-        if let Some(l) = labels[*index].as_mut() {
-            (l.rect, l.side) = (spot.rect, spot.side);
-            placed.push(spot.rect);
+    if crowd {
+        for (index, size) in shown {
+            if let Some(l) = labels[index].as_mut() {
+                Spot { rect: l.rect, side: l.side } = place_label(faces[index], size, clip, &[], caret);
+            }
+        }
+    } else {
+        let spots = face_labels::arranged(ctx, &faces, &shown, clip, placed, caret);
+        for ((index, _), spot) in shown.iter().zip(spots) {
+            if let Some(l) = labels[*index].as_mut() {
+                (l.rect, l.side) = (spot.rect, spot.side);
+                placed.push(spot.rect);
+            }
         }
     }
     for (index, size) in away {
@@ -2947,6 +2966,54 @@ mod region_drag_tests {
             frame(&[]);
             assert!(ctx.data(|d| d.get_temp::<Drag>(egui::Id::unique("region-drag"))).is_none(), "the stale drag at {index} is dropped");
         }
+    }
+
+    /// Issue #7460: above `MAX_COLLISION_CHECKED_LABELS` visible boxes, `layout_labels` skips
+    /// global collision checks against `placed` so frames stay linear even when many named faces
+    /// overlap on screen.
+    #[test]
+    fn many_overlapping_face_labels_skip_quadratic_collision_checks() {
+        let ctx = egui::Context::default();
+        let canvas = Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 400.0));
+        let count = MAX_COLLISION_CHECKED_LABELS + 10;
+        let screen = Rect::from_min_max(pos2(150.0, 150.0), pos2(210.0, 210.0));
+        let boxes: Vec<(lightcraft_geom::Rect, Rect)> =
+            (0..count).map(|_| (lightcraft_geom::Rect { x0: 0.375, y0: 0.375, x1: 0.525, y1: 0.525 }, screen)).collect();
+        let mut photo = lightcraft_catalog::Photo::new(
+            lightcraft_catalog::PhotoId(1),
+            lightcraft_catalog::Source::Demo { scene: 0 },
+            "crowd.jpg",
+            "JPEG",
+            400,
+            400,
+            "2026-10-01T00:00:00",
+        );
+        photo.meta.regions = boxes
+            .iter()
+            .map(|(rect, _)| lightcraft_meta::Region {
+                rect: *rect,
+                kind: lightcraft_meta::RegionKind::Face,
+                name: Some("Jane Doe".into()),
+                description: None,
+            })
+            .collect();
+        let mut rects = Vec::new();
+        let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(canvas), ..Default::default() }, |ui| {
+            let regions = RegionContext {
+                photo: &photo,
+                orient: lightcraft_geom::Orientation::Normal,
+                hints: None,
+                people: &[],
+                setup: crate::panels::faces::Setup::Running,
+                movable: true,
+            };
+            let labels = layout_labels(&ui.painter_at(canvas), &regions, &boxes, (false, None), canvas, (vec2(14.0, 7.0), 5.0));
+            rects = labels.iter().map(|l| l.as_ref().map_or(Rect::NOTHING, |l| l.rect)).collect();
+        });
+        output.textures_delta.clear();
+        assert_eq!(rects.len(), count);
+        assert!(rects.iter().all(|r| *r == rects[0]), "labels place in O(1) directly against their boxes without shifting across `placed`");
+        assert!(rects[0].bottom() < screen.top(), "label sits directly above the box");
     }
 
     /// egui drops its own drag when another button comes up (a stray secondary click) or the pointer is reported gone
