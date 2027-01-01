@@ -3231,7 +3231,7 @@ dependencies = [
 [[package]]
 name = "ecolor"
 version = "0.37.0"
-source = "git+https://github.com/lenlo/egui.git?rev=7293e547b2c99128621ed55350c9f45d43865813#7293e547b2c99128621ed55350c9f45d43865813"
+source = "git+https://github.com/lenlo/egui.git?rev=140a9c473ff05a95c97528a3c94cb9fe01afb27d#140a9c473ff05a95c97528a3c94cb9fe01afb27d"
 dependencies = [
  "bytemuck",
  "emath",
@@ -3265,7 +3265,7 @@ dependencies = [
 [[package]]
 name = "eframe"
 version = "0.37.0"
-source = "git+https://github.com/lenlo/egui.git?rev=7293e547b2c99128621ed55350c9f45d43865813#7293e547b2c99128621ed55350c9f45d43865813"
+source = "git+https://github.com/lenlo/egui.git?rev=140a9c473ff05a95c97528a3c94cb9fe01afb27d#140a9c473ff05a95c97528a3c94cb9fe01afb27d"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -3301,7 +3301,7 @@ dependencies = [
 [[package]]
 name = "egui"
 version = "0.37.0"
-source = "git+https://github.com/lenlo/egui.git?rev=7293e547b2c99128621ed55350c9f45d43865813#7293e547b2c99128621ed55350c9f45d43865813"
+source = "git+https://github.com/lenlo/egui.git?rev=140a9c473ff05a95c97528a3c94cb9fe01afb27d#140a9c473ff05a95c97528a3c94cb9fe01afb27d"
 dependencies = [
  "accesskit",
  "ahash",
@@ -3320,7 +3320,7 @@ dependencies = [
 [[package]]
 name = "egui-wgpu"
 version = "0.37.0"
-source = "git+https://github.com/lenlo/egui.git?rev=7293e547b2c99128621ed55350c9f45d43865813#7293e547b2c99128621ed55350c9f45d43865813"
+source = "git+https://github.com/lenlo/egui.git?rev=140a9c473ff05a95c97528a3c94cb9fe01afb27d#140a9c473ff05a95c97528a3c94cb9fe01afb27d"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -3339,7 +3339,7 @@ dependencies = [
 [[package]]
 name = "egui-winit"
 version = "0.37.0"
-source = "git+https://github.com/lenlo/egui.git?rev=7293e547b2c99128621ed55350c9f45d43865813#7293e547b2c99128621ed55350c9f45d43865813"
+source = "git+https://github.com/lenlo/egui.git?rev=140a9c473ff05a95c97528a3c94cb9fe01afb27d#140a9c473ff05a95c97528a3c94cb9fe01afb27d"
 dependencies = [
  "accesskit_winit",
  "arboard",
@@ -3364,7 +3364,7 @@ dependencies = [
 [[package]]
 name = "egui_extras"
 version = "0.37.0"
-source = "git+https://github.com/lenlo/egui.git?rev=7293e547b2c99128621ed55350c9f45d43865813#7293e547b2c99128621ed55350c9f45d43865813"
+source = "git+https://github.com/lenlo/egui.git?rev=140a9c473ff05a95c97528a3c94cb9fe01afb27d#140a9c473ff05a95c97528a3c94cb9fe01afb27d"
 dependencies = [
  "ahash",
  "egui",
@@ -3377,7 +3377,7 @@ dependencies = [
 [[package]]
 name = "egui_glow"
 version = "0.37.0"
-source = "git+https://github.com/lenlo/egui.git?rev=7293e547b2c99128621ed55350c9f45d43865813#7293e547b2c99128621ed55350c9f45d43865813"
+source = "git+https://github.com/lenlo/egui.git?rev=140a9c473ff05a95c97528a3c94cb9fe01afb27d#140a9c473ff05a95c97528a3c94cb9fe01afb27d"
 dependencies = [
  "bytemuck",
  "egui",
@@ -3390,7 +3390,7 @@ dependencies = [
 [[package]]
 name = "egui_kittest"
 version = "0.37.0"
-source = "git+https://github.com/lenlo/egui.git?rev=7293e547b2c99128621ed55350c9f45d43865813#7293e547b2c99128621ed55350c9f45d43865813"
+source = "git+https://github.com/lenlo/egui.git?rev=140a9c473ff05a95c97528a3c94cb9fe01afb27d#140a9c473ff05a95c97528a3c94cb9fe01afb27d"
 dependencies = [
  "dify",
  "eframe",
@@ -3438,7 +3438,7 @@ dependencies = [
 [[package]]
 name = "emath"
 version = "0.37.0"
-source = "git+https://github.com/lenlo/egui.git?rev=7293e547b2c99128621ed55350c9f45d43865813#7293e547b2c99128621ed55350c9f45d43865813"
+source = "git+https://github.com/lenlo/egui.git?rev=140a9c473ff05a95c97528a3c94cb9fe01afb27d#140a9c473ff05a95c97528a3c94cb9fe01afb27d"
 dependencies = [
  "bytemuck",
 ]
@@ -3531,7 +3531,7 @@ dependencies = [
 [[package]]
 name = "epaint"
 version = "0.37.0"
-source = "git+https://github.com/lenlo/egui.git?rev=7293e547b2c99128621ed55350c9f45d43865813#7293e547b2c99128621ed55350c9f45d43865813"
+source = "git+https://github.com/lenlo/egui.git?rev=140a9c473ff05a95c97528a3c94cb9fe01afb27d#140a9c473ff05a95c97528a3c94cb9fe01afb27d"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -3557,7 +3557,7 @@ dependencies = [
 [[package]]
 name = "epaint_default_fonts"
 version = "0.37.0"
-source = "git+https://github.com/lenlo/egui.git?rev=7293e547b2c99128621ed55350c9f45d43865813#7293e547b2c99128621ed55350c9f45d43865813"
+source = "git+https://github.com/lenlo/egui.git?rev=140a9c473ff05a95c97528a3c94cb9fe01afb27d#140a9c473ff05a95c97528a3c94cb9fe01afb27d"
 dependencies = [
  "brotli",
  "brotli-decompressor 6.4.2",
@@ -11633,14 +11633,14 @@ dependencies = [
 [[patch.unused]]
 name = "egui_demo_lib"
 version = "0.37.0"
-source = "git+https://github.com/lenlo/egui.git?rev=7293e547b2c99128621ed55350c9f45d43865813#7293e547b2c99128621ed55350c9f45d43865813"
+source = "git+https://github.com/lenlo/egui.git?rev=140a9c473ff05a95c97528a3c94cb9fe01afb27d#140a9c473ff05a95c97528a3c94cb9fe01afb27d"
 
 [[patch.unused]]
 name = "egui_inspection"
 version = "0.37.0"
-source = "git+https://github.com/lenlo/egui.git?rev=7293e547b2c99128621ed55350c9f45d43865813#7293e547b2c99128621ed55350c9f45d43865813"
+source = "git+https://github.com/lenlo/egui.git?rev=140a9c473ff05a95c97528a3c94cb9fe01afb27d#140a9c473ff05a95c97528a3c94cb9fe01afb27d"
 
 [[patch.unused]]
 name = "egui_system_font_provider"
 version = "0.37.0"
-source = "git+https://github.com/lenlo/egui.git?rev=7293e547b2c99128621ed55350c9f45d43865813#7293e547b2c99128621ed55350c9f45d43865813"
+source = "git+https://github.com/lenlo/egui.git?rev=140a9c473ff05a95c97528a3c94cb9fe01afb27d#140a9c473ff05a95c97528a3c94cb9fe01afb27d"
