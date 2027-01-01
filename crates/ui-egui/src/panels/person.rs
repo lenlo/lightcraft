@@ -161,26 +161,53 @@ fn put_back(s: &mut lightcraft_engine::Session, place: Place, filter: lightcraft
     s.filter = filter;
 }
 
-/// What the People view showed when a photo was opened from it: the source, the filter and whether a person's page showed
-/// the whole library's faces. Opening a photo may show another source (the library, or the photo's own folder);
-/// Escape puts this back.
+/// Which photos the view shows, and whether a person's page shows the whole library's faces.
 #[derive(Clone, Debug, PartialEq)]
-pub struct OpenedFrom {
+pub struct Shown {
     place: Place,
     filter: lightcraft_catalog::Filter,
     everywhere: bool,
 }
 
-impl OpenedFrom {
+impl Shown {
     pub(crate) fn of(app: &LightcraftApp) -> Self {
-        OpenedFrom { place: Place::of(&app.session), filter: app.session.filter.clone(), everywhere: app.ui.person_everywhere.is_some() }
+        Shown { place: Place::of(&app.session), filter: app.session.filter.clone(), everywhere: app.ui.person_everywhere.is_some() }
+    }
+}
+
+/// What the People view listed the faces of when a photo was opened from it, and what opening it showed instead (the
+/// person's photos, or the photo's own folder). People lists the faces of what the view shows, so going back to it from
+/// the photo shows the first again.
+#[derive(Clone, Debug)]
+pub struct OpenedFrom {
+    before: Shown,
+    opened: (Place, lightcraft_catalog::Filter),
+}
+
+impl OpenedFrom {
+    /// The photo is open now; `before` is what was shown before.
+    pub(crate) fn now(app: &LightcraftApp, before: Shown) -> Self {
+        OpenedFrom { before, opened: (Place::of(&app.session), app.session.filter.clone()) }
     }
 
-    /// Show it again, with the photo looked at last kept active when it is among its photos.
-    pub(crate) fn put_back(self, app: &mut LightcraftApp) {
-        put_back(&mut app.session, self.place, self.filter);
+    /// The session's filter follows a renamed person, and so do the filters here: nothing else was chosen to see.
+    pub(crate) fn follow_rename(&mut self, same: impl Fn(&str) -> bool, to: &str) {
+        for person in [&mut self.before.filter.person, &mut self.opened.1.person] {
+            if person.as_deref().is_some_and(&same) {
+                *person = Some(to.to_string());
+            }
+        }
+    }
+
+    /// Show it again, with the photo looked at last kept active when it is among its photos, unless the user has since
+    /// chosen something else to see.
+    fn put_back(self, app: &mut LightcraftApp) {
+        if self.opened.0 != Place::of(&app.session) || self.opened.1 != app.session.filter {
+            return;
+        }
+        put_back(&mut app.session, self.before.place, self.before.filter);
         app.session.keep_active_in_view();
-        app.ui.person_everywhere = self.everywhere.then(|| crate::caches::people_place(&app.session));
+        app.ui.person_everywhere = self.before.everywhere.then(|| crate::caches::people_place(&app.session));
     }
 }
 
@@ -242,18 +269,26 @@ fn page_for(app: &mut LightcraftApp, name: &str, now: f64) -> Arc<PersonPage> {
 
 /// Unselects the suggestions on `name`'s page that are gone from `new` or replaced since `old` (a new detection reuses
 /// its number, so a box that moved is another face), and no Shift-click range starts from one, as on the unnamed side.
+/// While `new` is still being matched, a face it doesn't list may be on its way: it stays selected, with its box, until
+/// the list is complete.
 fn forget_replaced(ui: &mut crate::state::UiState, name: &str, old: Option<&PersonPage>, new: &PersonPage) {
+    let mut known = std::mem::take(&mut ui.more_awaited);
     if ui.more_selected.0 != name {
         return;
     }
     let rects = |p: &PersonPage| p.more.iter().map(|f| ((f.photo, f.index), f.rect)).collect::<std::collections::HashMap<_, _>>();
-    let (old, new) = (old.map(rects).unwrap_or_default(), rects(new));
-    let same = |k: &(u64, usize)| new.get(k).is_some_and(|r| old.get(k).is_none_or(|o| o == r));
+    known.extend(old.map(rects).unwrap_or_default());
+    let (updating, new) = (new.updating, rects(new));
+    let same = |k: &(u64, usize)| new.get(k).map_or(updating, |r| known.get(k).is_none_or(|o| o == r));
     ui.more_selected.1.retain(same);
     ui.more_anchor = ui.more_anchor.filter(same);
     if let Some((_, selected, anchor)) = &mut ui.more_before_click {
         selected.retain(same);
         *anchor = anchor.filter(same);
+    }
+    if updating {
+        known.retain(|k, _| !new.contains_key(k));
+        ui.more_awaited = known;
     }
 }
 
@@ -394,6 +429,14 @@ fn open_in_the_view(app: &mut LightcraftApp, photo: u64, person: Option<&str>) {
 /// stays shown for the way back, else in the photo's own folder.
 pub(crate) fn open_unnamed(app: &mut LightcraftApp, photo: u64) {
     if narrowed(app) { open_in_the_view(app, photo, None) } else { open_in_its_folder(app, photo) }
+}
+
+/// Going to People from a photo opened there: show the photos it listed the faces of then, not the ones the photo opened
+/// among.
+pub(crate) fn put_back_shown(app: &mut LightcraftApp) {
+    if let Some(from) = app.ui.person_opened_from.take() {
+        from.put_back(app);
+    }
 }
 
 /// A click on suggestion number `i` of `more`: select it or not, or with Shift every one from the last one clicked, where
@@ -564,7 +607,7 @@ fn selection_bar(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str, more: &
     // the row is there while there are faces to select, selected or not, so the faces don't move when the first is selected
     // (and a double click's second click lands on the face its first one did)
     if selected.is_empty() {
-        if any {
+        if any || !app.ui.more_selected.1.is_empty() {
             ui.horizontal(|ui| ui.set_height(bar_height(ui)));
             ui.add_space(4.0);
         }
@@ -599,10 +642,13 @@ fn selection_bar(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str, more: &
         for f in more.iter().filter(|f| selected.contains(&(f.photo, f.index))) {
             hide_face(&mut app.ui, name, f);
         }
-    } else if !clear {
+    } else if clear {
+        app.ui.more_selected.1.clear();
+    } else {
         return;
     }
-    app.ui.more_selected.1.clear();
+    // (one selected and not listed yet, while the suggestions are matched again, stays selected)
+    app.ui.more_selected.1.retain(|k| !selected.contains(k));
     app.ui.more_anchor = None;
 }
 
@@ -703,8 +749,10 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
         app.ui.confirmed_selected.clear();
         app.ui.confirmed_anchor = None;
     }
-    let still: std::collections::HashSet<(u64, usize)> = more.iter().map(|f| (f.photo, f.index)).collect();
-    app.ui.more_selected.1.retain(|k| still.contains(k));
+    if !page.updating {
+        let still: std::collections::HashSet<(u64, usize)> = more.iter().map(|f| (f.photo, f.index)).collect();
+        app.ui.more_selected.1.retain(|k| still.contains(k));
+    }
     let confirmed: std::collections::HashSet<(u64, usize)> = page.confirmed.iter().map(|f| (f.photo, f.index)).collect();
     app.ui.confirmed_selected.retain(|k| confirmed.contains(k));
     // one row for either bar (the two selections are never made together), kept while there are faces to select
@@ -861,7 +909,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
     if let Some((what, f)) = hit {
         match what {
             Hit::Open { .. } | Hit::OpenMore => {
-                let from = OpenedFrom::of(app);
+                let before = Shown::of(app);
                 // the loupe's neighbours are not the folder or album shown last: a suggested face shows in its own
                 // folder, as Show in Folders does; one of the person's in their photos
                 if scope(app).is_some() {
@@ -877,8 +925,9 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
                     let _ = app.run("view.detail", json!({}));
                 }
                 // Escape comes back to this page; the People button to everyone, with this person next to its title
-                app.ui.person_from = Some((Some(shown_name.clone()), f.photo));
-                app.ui.person_opened_from = Some(from);
+                // (under the name it was opened with, which the selection is kept under too)
+                app.ui.person_from = Some((Some(name.to_string()), f.photo));
+                app.ui.person_opened_from = Some(OpenedFrom::now(app, before));
                 app.ui.last_person = Some(shown_name.clone());
                 app.ui.person_page = None;
             }
@@ -937,7 +986,11 @@ fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, spec: &TileSpec) -> Hit {
     // selection's check, as on the unnamed faces
     let above_rect = Rect::from_min_size(pos2(r.right() - 24.0, r.top() + 4.0), vec2(20.0, 20.0));
     let above_resp = more.then(|| {
-        let (label, tip) = if all_selected {
+        let (label, tip) = if above_count == 1 {
+            // the first one: ✓✓ covers that face only
+            let label = crate::i18n::tr(if all_selected { "Unselect this face" } else { "Select this face" });
+            (label.to_string(), format!("{label}. {}", crate::i18n::tr("Press A.")))
+        } else if all_selected {
             (
                 crate::i18n::tr_format!("Unselect this and all before it ({count} faces)", count = above_count),
                 crate::i18n::tr_format!("Unselect this and all before it: {count} faces. Press A.", count = above_count),
@@ -979,8 +1032,8 @@ fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, spec: &TileSpec) -> Hit {
     } else if hovered || focused {
         p.rect_stroke(r, 3.0, Stroke::new(1.5, t.photo_mark), StrokeKind::Outside);
         // what a click does: the selection's check, dark, and blue while the pointer is on it, as ✓✓ (not while ✓✓ is
-        // in use: that one selects more); a click on a confirmed face selects nothing
-        if more && !aiming {
+        // in use: that one selects more)
+        if !aiming {
             selection_check(p, &t, r, pointing_at_check(ui, &resp, r));
         }
     }
@@ -1051,6 +1104,27 @@ mod tests {
         assert_eq!(ui.more_selected.1, kept, "the face whose box moved is another face, and not selected");
         assert_eq!(ui.more_anchor, None, "nor where a Shift-click range starts");
         assert_eq!(ui.more_before_click.as_ref().map(|b| (&b.1, b.2)), Some((&kept, None)), "nor brought back by a double click");
+    }
+
+    /// The suggestions are matched again in steps (after a face is named, say), and the first answers may list none.
+    #[test]
+    fn a_selection_waits_for_suggestions_that_are_being_matched_again() {
+        let at = |x0| lightcraft_geom::Rect { x0, y0: 0.2, x1: x0 + 0.2, y1: 0.5 };
+        let face = |photo, x0| Face { photo, index: 0, rect: at(x0), score: 0.9 };
+        let page = |more: Vec<Face>, updating| PersonPage { more, updating, ..Default::default() };
+        let before = page(vec![face(1, 0.1), face(2, 0.1), face(3, 0.1)], false);
+        let (none, one) = (page(vec![], true), page(vec![face(1, 0.1)], true));
+        // 2 is another face now, and 3 no longer looks like them
+        let after = page(vec![face(1, 0.1), face(2, 0.6)], false);
+        let mut ui = crate::state::UiState::default();
+        let all: std::collections::HashSet<_> = [(1, 0), (2, 0), (3, 0)].into();
+        ui.more_selected = ("Jane Doe".into(), all.clone());
+        forget_replaced(&mut ui, "Jane Doe", Some(&before), &none);
+        forget_replaced(&mut ui, "Jane Doe", Some(&none), &one);
+        assert_eq!(ui.more_selected.1, all, "nothing is unselected while they come in");
+        forget_replaced(&mut ui, "Jane Doe", Some(&one), &after);
+        assert_eq!(ui.more_selected.1, [(1, 0)].into(), "then only the same faces still suggested are");
+        assert!(ui.more_awaited.is_empty());
     }
 
     /// Removing a region gives the ones after it the number before theirs: what was hidden is the face, not the number.
